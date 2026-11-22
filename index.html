@@ -13,6 +13,19 @@
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
   <link rel="stylesheet" href="style.css?v=20261021-biofix">
+<style>
+/* Personal text feed: static HTML remains readable without JavaScript. */
+#feed .thoughts-meta{font: .875rem/1.6 "Space Mono",monospace;color:#aaa;letter-spacing:0}
+#feed .thoughts-list{max-width:760px;margin:0;padding:0;list-style:none}
+#feed .thought{padding:28px 0;border-top:1px solid #343434;scroll-margin-top:24px}
+#feed .thought-time{display:inline-block;font:.875rem/1.7 "Space Mono",monospace;color:#aaa;overflow-wrap:anywhere;text-decoration:none}
+#feed .thought-time:hover{color:#fff}
+#feed .thought-time:focus-visible,#feed .thoughts-first:focus-visible{outline:2px solid #e02a2a;outline-offset:5px}
+#feed .thought-body{font:1.125rem/1.75 Arial,sans-serif;color:#e0e0dc;overflow-wrap:anywhere;letter-spacing:normal;text-transform:none}
+#feed .thought-body p{margin:18px 0 0}
+#feed .thought:target{border-top-color:#e02a2a}
+#feed .thoughts-first{display:inline-block;margin:0 0 24px;font:.875rem/1.6 Arial,sans-serif;color:#ddd;text-decoration:underline;text-underline-offset:4px}
+</style>
 </head>
 <body>
 
@@ -64,10 +77,36 @@
     </div>
   </section>
 
-  <section class="section section-left" id="feed">
+  <section class="section section-left" id="feed" lang="ru" aria-labelledby="thoughts-heading">
     <div class="section-head section-head-left">
-      <span class="section-code">CURRENT FEED</span>
-      <h2>FEED</h2>
+      <h2 id="thoughts-heading">feed</h2>
+    </div>
+    <p class="thoughts-meta">Мысли вслух · время Бангкока (UTC+07:00)</p>
+    <a class="thoughts-first" href="#post-1795370466927">К первой записи</a>
+    <!-- New entries go first. Keep original timestamps and permanent IDs unchanged.
+         Timestamp is recorded when submitting the post; GitHub Pages deployment follows.
+         Escape all post text as HTML. Never insert raw user markup. -->
+    <ol class="thoughts-list">
+      <li>
+        <article class="thought" id="post-1795370466927" aria-label="Запись IgoRacks">
+          <a class="thought-time" href="#post-1795370466927" aria-label="Ссылка на эту запись">
+            <time datetime="2026-11-22T18:01:06.927Z">23/11/2026 · 01:01:06.927 <span>UTC+07:00</span></time>
+          </a>
+          <div class="thought-body">
+            <p>Всё-таки во всём виноват кофе. Смотрю на свой сейчас Инстаграм-аккаунт. Кофе — это просто какой-то разрушитель.</p>
+            <p>Он даёт иллюзию, снимает немного тревогу, но взамен забирает мощность и насыщенность твоей энергии, оставляя просто фактическое, ради галочки более длительное и кажущееся продуктивным существование.</p>
+            <p>Объявляю 2026 год годом борьбы с кофе для себя, потому что алкоголь я победил два года назад, табак я победил один год назад окончательно, и до этого побеждал не раз. Также год назад я победил сахар и сладкие кондитерские изделия. А вот кофе я не мог победить.</p>
+            <p>Сейчас без кофеина уже больше месяца. Я просто удивляюсь, в каком бреду я был предыдущие полгода, когда я пил кофе. Мне кажется, это был какой-то кофеиновый трип, похоже было на запой. Мозг работал значительно хуже. Не знаю, смогу ли я восстановиться, но пока чувствую улучшение.</p>
+          </div>
+        </article>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section section-left" id="updates">
+    <div class="section-head section-head-left">
+      <span class="section-code">MUSIC UPDATES</span>
+      <h2>Updates</h2>
     </div>
 
     <div class="feed-list">
