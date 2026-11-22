@@ -17,14 +17,25 @@
 /* Personal text feed: static HTML remains readable without JavaScript. */
 #feed .thoughts-meta{font: .875rem/1.6 "Space Mono",monospace;color:#aaa;letter-spacing:0}
 #feed .thoughts-list{max-width:760px;margin:0;padding:0;list-style:none}
-#feed .thought{padding:28px 0;border-top:1px solid #343434;scroll-margin-top:24px}
-#feed .thought-time{display:inline-block;font:.875rem/1.7 "Space Mono",monospace;color:#aaa;overflow-wrap:anywhere;text-decoration:none}
+#feed .thought{padding:16px 0;border-top:1px solid #343434;scroll-margin-top:24px}
+#feed .thought-time{display:inline-block;font:.8125rem/1.5 "Space Mono",monospace;color:#aaa;overflow-wrap:anywhere;text-decoration:none}
 #feed .thought-time:hover{color:#fff}
 #feed .thought-time:focus-visible,#feed .thoughts-first:focus-visible{outline:2px solid #e02a2a;outline-offset:5px}
-#feed .thought-body{font:1.125rem/1.75 Arial,sans-serif;color:#e0e0dc;overflow-wrap:anywhere;letter-spacing:normal;text-transform:none}
-#feed .thought-body p{margin:18px 0 0}
+#feed .thought-body{font:.9375rem/1.55 Arial,sans-serif;color:#e0e0dc;overflow-wrap:anywhere;letter-spacing:normal;text-transform:none}
+#feed .thought-body p{margin:10px 0 0}
 #feed .thought:target{border-top-color:#e02a2a}
-#feed .thoughts-first{display:inline-block;margin:0 0 24px;font:.875rem/1.6 Arial,sans-serif;color:#ddd;text-decoration:underline;text-underline-offset:4px}
+#feed .thoughts-first{display:inline-block;margin:0 0 14px;font:.875rem/1.6 Arial,sans-serif;color:#ddd;text-decoration:underline;text-underline-offset:4px}
+
+/* Override the legacy mobile nav rule for both navigation menus. */
+.hero-menu a:nth-child(n),.wiki-toc a:nth-child(n){display:block}
+#feed{padding:30px 0}
+#feed .section-head{margin-bottom:12px}
+.bio-language{display:flex;justify-content:center;align-items:center;gap:10px;margin:0 0 22px;font:1rem/1.4 "Space Mono",monospace;color:#999}
+.bio-language button{appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;min-height:44px;color:#aaa;font:inherit;cursor:pointer}
+.bio-language button[aria-pressed="true"]{color:#fff;border-bottom-color:var(--red)}
+.bio-language button:hover{color:#fff}
+.bio-language button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
+#bio [hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -75,32 +86,6 @@
         </a>
       </div>
     </div>
-  </section>
-
-  <section class="section section-left" id="feed" lang="ru" aria-labelledby="thoughts-heading">
-    <div class="section-head section-head-left">
-      <h2 id="thoughts-heading">feed</h2>
-    </div>
-    <p class="thoughts-meta">Мысли вслух · время Бангкока (UTC+07:00)</p>
-    <a class="thoughts-first" href="#post-1795370466927">К первой записи</a>
-    <!-- New entries go first. Keep original timestamps and permanent IDs unchanged.
-         Timestamp is recorded when submitting the post; GitHub Pages deployment follows.
-         Escape all post text as HTML. Never insert raw user markup. -->
-    <ol class="thoughts-list">
-      <li>
-        <article class="thought" id="post-1795370466927" aria-label="Запись IgoRacks">
-          <a class="thought-time" href="#post-1795370466927" aria-label="Ссылка на эту запись">
-            <time datetime="2026-11-22T18:01:06.927Z">23/11/2026 · 01:01:06.927 <span>UTC+07:00</span></time>
-          </a>
-          <div class="thought-body">
-            <p>Всё-таки во всём виноват кофе. Смотрю на свой сейчас Инстаграм-аккаунт. Кофе — это просто какой-то разрушитель.</p>
-            <p>Он даёт иллюзию, снимает немного тревогу, но взамен забирает мощность и насыщенность твоей энергии, оставляя просто фактическое, ради галочки более длительное и кажущееся продуктивным существование.</p>
-            <p>Объявляю 2026 год годом борьбы с кофе для себя, потому что алкоголь я победил два года назад, табак я победил один год назад окончательно, и до этого побеждал не раз. Также год назад я победил сахар и сладкие кондитерские изделия. А вот кофе я не мог победить.</p>
-            <p>Сейчас без кофеина уже больше месяца. Я просто удивляюсь, в каком бреду я был предыдущие полгода, когда я пил кофе. Мне кажется, это был какой-то кофеиновый трип, похоже было на запой. Мозг работал значительно хуже. Не знаю, смогу ли я восстановиться, но пока чувствую улучшение.</p>
-          </div>
-        </article>
-      </li>
-    </ol>
   </section>
 
   <section class="section section-left" id="updates">
@@ -219,6 +204,12 @@
 
 
   <section class="wiki-home" id="bio">
+    <div class="bio-language" role="group" aria-label="Biography language / Язык биографии">
+      <button type="button" data-bio-lang="ru" aria-pressed="false" aria-controls="bio-ru" lang="ru">ru</button>
+      <span aria-hidden="true">/</span>
+      <button type="button" data-bio-lang="en" aria-pressed="true" aria-controls="bio-en" lang="en">en</button>
+    </div>
+    <div id="bio-en" lang="en">
     <div class="wiki-home-label">BIOGRAPHY / WIKIPEDIA-STYLE DRAFT · OCTOBER 20, 2026</div>
     <div class="wiki-layout">
       <article class="wiki-article">
@@ -287,6 +278,103 @@
         <div class="infobox-row"><b>Upcoming release</b><span>Grover — new edition (coming soon)</span></div>
       </aside>
     </div>
+    </div>
+    <div id="bio-ru" lang="ru" hidden>
+    <div class="wiki-home-label">БИОГРАФИЯ / ЧЕРНОВИК В СТИЛЕ ВИКИПЕДИИ · 20 ОКТЯБРЯ 2026</div>
+    <div class="wiki-layout">
+      <article class="wiki-article">
+        <h1>Игорь Весна</h1>
+        <p class="wiki-subtitle">Рабочий макет биографии в стиле Википедии · редакция от 20 октября 2026</p>
+        <p class="wiki-lead"><strong>Игорь Павлович Весна</strong> (род. 21 июля 1991 года, Якутия) — российский рэпер, битмейкер, звукорежиссёр сведения, музыкальный продюсер и автор текстов. Ранее выступал под своим именем — IGOR VESNA, сейчас выпускает музыку как IgoRacks.</p>
+        <nav class="wiki-toc" aria-label="Содержание">
+          <strong>Содержание</strong>
+          <a href="#biography-ru">1. Биография</a>
+          <a href="#career-ru">2. Музыкальная карьера</a>
+          <a href="#thailand-ru">3. Новая глава: Таиланд и IgoRacks</a>
+          <a href="#discography-ru">4. Дискография</a>
+          <a href="#videography-ru">5. Влоги</a>
+          <a href="#sources-ru">6. Источники и примечания</a>
+        </nav>
+        <h2 id="biography-ru">Биография</h2>
+        <p>Родился 21 июля 1991 года в Якутии. В 1992 году семья переехала в посёлок Шевченково Черкасской области Украины. В 1996 году мать с детьми переехала в село Гришковка Алтайского края. Игорь окончил общеобразовательную школу с серебряной медалью, а художественную школу — с красным дипломом.</p>
+        <p>В 12 лет заинтересовался музыкой, в том числе творчеством Rammstein. В подростковом возрасте занимался брейк-дансом, битбоксом и созданием инструменталов. В ноябре 2007 года записал первый трек для отборочного этапа онлайн-рэп-баттла.</p>
+        <h2 id="career-ru">Музыкальная карьера</h2>
+        <p>С конца 2000-х до середины 2010-х участвовал в онлайн- и офлайн-баттлах. Среди заметных эпизодов — третье место на Snickers Urbania (2010), участие в InDaBattle III (2011), победа в Crunk/Crank (2012) и выступления в первом сезоне Versus Fresh Blood (2014). В интервью и собственных материалах подчёркивал интерес к студийной музыке, самостоятельному продюсированию и сатирическому рэпу.</p>
+        <h2 id="thailand-ru">Новая глава: Таиланд и IgoRacks</h2>
+        <p>В апреле 2025 года Весна переехал в Таиланд. В этот период продолжил работу над собственными музыкальными проектами, записью, сведением и мастерингом в домашней студии. Под именем IgoRacks развивает образ независимого DIY-артиста.</p>
+        <p>По объяснению артиста, псевдоним связан с именем Igor и звучанием английского слова racks («деньги», а также студийные рэки — стойки для оборудования). Эта многозначность подчёркивает самостоятельную работу музыканта в домашней студии.</p>
+        <p>После оригинального альбома «Гровер» (2025) артист переосмыслил материал: 13 вокальных дорожек, записанных в Таиланде одним дублем, стали основой новой версии альбома. Для каждого трека Весна самостоятельно создал новый бит, используя сэмплы и отсылки к произведениям классической музыки; также сам выполнил аранжировку, бэк-вокал, эдлибы, сведение и мастеринг.</p>
+        <p>В ближайшее время планируется выход новой редакции альбома «Гровер». О творческом процессе музыкант рассказывает в видеоблогах, которые снимает и монтирует самостоятельно.</p>
+        <h2 id="discography-ru">Дискография</h2>
+        <h3>Под своим именем: IGOR VESNA</h3>
+        <ul class="wiki-list">
+          <li>3 июля 2022 — «Бинго» — сингл.</li>
+          <li>21 августа 2022 — «Всего этого нет» — сингл.</li>
+          <li>2025 — «Гровер» — альбом (удалён со всех стриминговых платформ).</li>
+        </ul>
+        <h3>Под новым псевдонимом: IgoRacks</h3>
+        <ul class="wiki-list">
+          <li>Декабрь 2025 — «10K» — сингл.</li>
+          <li>2026 — «ORCA» — сингл; первый релиз на английском языке.</li>
+          <li>2026 — «Gymnopédie No. 1» — трек для первого раунда 19-го Независимого Рэп-Баттла.</li>
+          <li>2026 — «Гровер» (новая редакция) — готовится к выходу.</li>
+        </ul>
+        <h2 id="videography-ru">Влоги</h2>
+        <ul class="wiki-list">
+          <li>VLOG 001 (2026).</li>
+          <li>VLOG 002 (2026).</li>
+          <li>VLOG 003 — «I HAVE ADHD» (2026).</li>
+        </ul>
+        <h2 id="sources-ru">Ссылки и источники для проверки</h2>
+        <ul class="wiki-list">
+          <li>BattleRapRUS: <a href="https://battleraprus.fandom.com/ru/wiki/Игорь_Весна" target="_blank" rel="noopener">Игорь Весна</a></li>
+          <li>Rap.ru: <a href="https://www.rap.ru/news/5638" target="_blank" rel="noopener">Новости</a></li>
+          <li>Versus Battle: <a href="https://ru.m.wikipedia.org/wiki/Список_выпусков_Versus_Battle" target="_blank" rel="noopener">Список выпусков</a></li>
+        </ul>
+        <h2>Редакторские примечания</h2>
+        <p>Эта страница — личный энциклопедический черновик, а не опубликованная статья Википедии. Биографические сведения основаны на предоставленном пользователем тексте и известных рабочих материалах, а не на независимой проверке по вторичным источникам. Для публикации в Википедии потребуются авторитетные независимые источники и соблюдение критериев значимости.</p>
+      </article>
+      <aside class="wiki-infobox">
+        <img src="IMG_6198.jpg" alt="IgoRacks" loading="eager">
+        <div class="infobox-title">Игорь Весна / IgoRacks</div>
+        <div class="infobox-row"><b>Полное имя</b><span>Весна Игорь Павлович</span></div>
+        <div class="infobox-row"><b>Дата рождения</b><span>21 июля 1991</span></div>
+        <div class="infobox-row"><b>Место рождения</b><span>Якутия</span></div>
+        <div class="infobox-row"><b>Страна</b><span>Россия</span></div>
+        <div class="infobox-row"><b>Жанры</b><span>Хип-хоп, рэп</span></div>
+        <div class="infobox-row"><b>Псевдоним</b><span>Ранее IGOR VESNA; сейчас IgoRacks</span></div>
+        <div class="infobox-row"><b>Занятия</b><span>Рэпер, битмейкер, звукорежиссёр сведения, продюсер</span></div>
+        <div class="infobox-row"><b>Метод</b><span>DIY: биты, запись, сведение, мастеринг, видео</span></div>
+        <div class="infobox-row"><b>Будущий релиз</b><span>Гровер — новая редакция (скоро)</span></div>
+      </aside>
+    </div>
+    </div>
+  </section>
+
+  <section class="section section-left" id="feed" lang="ru" aria-labelledby="thoughts-heading">
+    <div class="section-head section-head-left">
+      <h2 id="thoughts-heading">feed</h2>
+    </div>
+    <p class="thoughts-meta">Мысли вслух · время Бангкока (UTC+07:00)</p>
+    <a class="thoughts-first" href="#post-1795370466927">К первой записи</a>
+    <!-- New entries go first. Keep original timestamps and permanent IDs unchanged.
+         Timestamp is recorded when submitting the post; GitHub Pages deployment follows.
+         Escape all post text as HTML. Never insert raw user markup. -->
+    <ol class="thoughts-list">
+      <li>
+        <article class="thought" id="post-1795370466927" aria-label="Запись IgoRacks">
+          <a class="thought-time" href="#post-1795370466927" aria-label="Ссылка на эту запись">
+            <time datetime="2026-11-22T18:01:06.927Z">23/11/2026 · 01:01:06.927 <span>UTC+07:00</span></time>
+          </a>
+          <div class="thought-body">
+            <p>Всё-таки во всём виноват кофе. Смотрю на свой сейчас Инстаграм-аккаунт. Кофе — это просто какой-то разрушитель.</p>
+            <p>Он даёт иллюзию, снимает немного тревогу, но взамен забирает мощность и насыщенность твоей энергии, оставляя просто фактическое, ради галочки более длительное и кажущееся продуктивным существование.</p>
+            <p>Объявляю 2026 год годом борьбы с кофе для себя, потому что алкоголь я победил два года назад, табак я победил один год назад окончательно, и до этого побеждал не раз. Также год назад я победил сахар и сладкие кондитерские изделия. А вот кофе я не мог победить.</p>
+            <p>Сейчас без кофеина уже больше месяца. Я просто удивляюсь, в каком бреду я был предыдущие полгода, когда я пил кофе. Мне кажется, это был какой-то кофеиновый трип, похоже было на запой. Мозг работал значительно хуже. Не знаю, смогу ли я восстановиться, но пока чувствую улучшение.</p>
+          </div>
+        </article>
+      </li>
+    </ol>
   </section>
 
 </main>
@@ -298,5 +386,25 @@
 </footer>
 
 <script src="script.js"></script>
+<script>
+(() => {
+  const bio = document.getElementById('bio');
+  const buttons = bio.querySelectorAll('[data-bio-lang]');
+  function switchBio(language) {
+    if (language !== 'ru' && language !== 'en') return;
+    bio.querySelector('#bio-en').hidden = language !== 'en';
+    bio.querySelector('#bio-ru').hidden = language !== 'ru';
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bioLang === language)));
+  }
+  buttons.forEach(button => button.addEventListener('click', () => switchBio(button.dataset.bioLang)));
+  function revealLinkedSection() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (target && target.closest('#bio-ru')) switchBio('ru');
+    else if (target && target.closest('#bio-en')) switchBio('en');
+  }
+  window.addEventListener('hashchange', revealLinkedSection);
+  revealLinkedSection();
+})();
+</script>
 </body>
 </html>
