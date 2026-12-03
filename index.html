@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#050505">
   <meta name="description" content="IgoRacks — Hip-Hop Artist / Producer / Mix Engineer">
-  <title>IgoRacks — Official</title>
+  <title data-title-ru="IgoRacks — Официальный сайт">IgoRacks — Official</title>
   <link rel="icon" type="image/webp" href="/racks.webp?v=1">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -30,13 +30,9 @@
 .hero-menu a:nth-child(n),.wiki-toc a:nth-child(n){display:block}
 #feed{padding:30px 0}
 #feed .section-head{margin-bottom:12px}
-.bio-language{display:flex;justify-content:center;align-items:center;gap:10px;margin:0 0 22px;font:1rem/1.4 "Space Mono",monospace;color:#999}
-.bio-language button{appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;padding:10px 14px;min-height:44px;color:#aaa;font:inherit;cursor:pointer}
-.bio-language button[aria-pressed="true"]{color:#fff;border-bottom-color:var(--red)}
-.bio-language button:hover{color:#fff}
-.bio-language button:focus-visible{outline:2px solid var(--red);outline-offset:3px}
 #bio [hidden]{display:none!important}
 </style>
+<link rel="stylesheet" href="i18n.css?v=20261203">
 </head>
 <body>
 
@@ -48,25 +44,26 @@
 
   <section class="hero">
     <div class="hero-code">
-      <span>IgoRacks / OFFICIAL SITE</span>
+      <span data-i18n-ru="IgoRacks / ОФИЦИАЛЬНЫЙ САЙТ">IgoRacks / OFFICIAL SITE</span>
       <span>2026</span>
     </div>
 
     <div class="hero-center">
-      <div class="warning">HIP-HOP ARTIST / PRODUCER / MIX ENGINEER</div>
+      <div class="site-language" role="group" aria-label="Language / Язык"><button type="button" data-site-lang="ru" aria-pressed="false" lang="ru">ru</button><span aria-hidden="true">/</span><button type="button" data-site-lang="en" aria-pressed="true" lang="en">en</button></div>
+      <div class="warning" data-i18n-ru="ХИП-ХОП АРТИСТ / ПРОДЮСЕР / ЗВУКОРЕЖИССЁР">HIP-HOP ARTIST / PRODUCER / MIX ENGINEER</div>
 
       <h1 class="mega-title" id="megaTitle">IgoRacks</h1>
 
-      <nav class="hero-menu" aria-label="Main navigation">
-        <a href="#music">MUSIC</a>
-        <a href="#feed">FEED</a>
-        <a href="#bio">BIO</a>
-        <a href="https://igoracksbeats.github.io" target="_blank" rel="noopener">BEATS ↗</a>
+      <nav class="hero-menu" aria-label="Main navigation" data-aria-ru="Основная навигация">
+        <a href="#music" data-i18n-ru="МУЗЫКА">MUSIC</a>
+        <a href="#feed" data-i18n-ru="ЛЕНТА">FEED</a>
+        <a href="#bio" data-i18n-ru="БИО">BIO</a>
+        <a href="https://igoracksbeats.github.io" target="_blank" rel="noopener" data-i18n-ru="БИТЫ ↗">BEATS ↗</a>
       </nav>
 
       <div class="red-rule"></div>
 
-      <p class="site-description">Music, releases, notes and whatever I’m working on.</p>
+      <p class="site-description" data-i18n-ru="Музыка, релизы, заметки и всё, над чем я сейчас работаю.">Music, releases, notes and whatever I’m working on.</p>
 
       <div class="hero-socials">
         <a href="https://open.spotify.com/artist/74ZzK035XeXN4eh4vNsLd8" target="_blank" rel="noopener" aria-label="Spotify" title="Spotify">
@@ -90,20 +87,28 @@
 
   <section class="section section-left" id="updates">
     <div class="section-head section-head-left">
-      <span class="section-code">MUSIC UPDATES</span>
-      <h2>Updates</h2>
+      <span class="section-code" data-i18n-ru="МУЗЫКАЛЬНЫЕ НОВОСТИ">MUSIC UPDATES</span>
+      <h2 data-i18n-ru="Новости">Updates</h2>
     </div>
 
     <div class="feed-list">
-      <article class="feed-item upcoming">
-        <div class="feed-date">NOW</div>
+      <article class="feed-item">
+        <div class="feed-date">03/12/2026</div>
         <div class="feed-main">
-          <span class="feed-type">UPCOMING ALBUM</span>
-          <h3><a class="feature-link" href="album.html">New Album ↗</a></h3>
-          <p>13 tracks · work in progress</p>
+          <span class="feed-type" data-i18n-ru="НОВЫЙ СИНГЛ">LATEST SINGLE</span>
+          <h3><a class="feature-link" href="gymnopedie-2.html" data-i18n-ru="Гимнопедия №2 ↗">Gymnopédie No. 2 ↗</a></h3>
+          <p data-i18n-ru="Уже вышел · второй раунд 19-го Независимого Рэп-Баттла.">Out now · Round 2 of the 19th Independent Rap Battle.</p>
+        </div>
+      </article>
+      <article class="feed-item upcoming">
+        <div class="feed-date" data-i18n-ru="СЕЙЧАС">NOW</div>
+        <div class="feed-main">
+          <span class="feed-type" data-i18n-ru="БУДУЩИЙ АЛЬБОМ">UPCOMING ALBUM</span>
+          <h3><a class="feature-link" href="album.html" data-i18n-ru="Новый альбом ↗">New Album ↗</a></h3>
+          <p data-i18n-ru="13 треков · в работе">13 tracks · work in progress</p>
           <div class="progress-wrap">
             <div class="progress-info">
-              <span>ALBUM PROGRESS</span>
+              <span data-i18n-ru="ГОТОВНОСТЬ АЛЬБОМА">ALBUM PROGRESS</span>
               <span>70%</span>
             </div>
             <div class="progress-bar">
@@ -114,29 +119,29 @@
       </article>
 
       <article class="feed-item">
-        <div class="feed-date">NEXT</div>
+        <div class="feed-date">2026</div>
         <div class="feed-main">
-          <span class="feed-type">SINGLE</span>
-          <h3><a class="feature-link" href="gymnopedie.html">Gymnopédie No. 1 ↗</a></h3>
-          <p>New single.</p>
+          <span class="feed-type" data-i18n-ru="СИНГЛ">SINGLE</span>
+          <h3><a class="feature-link" href="gymnopedie.html" data-i18n-ru="Гимнопедия №1 ↗">Gymnopédie No. 1 ↗</a></h3>
+          <p data-i18n-ru="Первый раунд 19-го Независимого Рэп-Баттла.">Round 1 of the 19th Independent Rap Battle.</p>
         </div>
       </article>
 
       <article class="feed-item">
-        <div class="feed-date">LATEST</div>
+        <div class="feed-date">2026</div>
         <div class="feed-main">
-          <span class="feed-type">SINGLE</span>
+          <span class="feed-type" data-i18n-ru="СИНГЛ">SINGLE</span>
           <h3><a class="feature-link" href="orca.html">ORCA ↗</a></h3>
-          <p>First single in English.</p>
+          <p data-i18n-ru="Первый сингл на английском.">First single in English.</p>
         </div>
       </article>
 
       <article class="feed-item">
         <div class="feed-date">2025</div>
         <div class="feed-main">
-          <span class="feed-type">SINGLE</span>
+          <span class="feed-type" data-i18n-ru="СИНГЛ">SINGLE</span>
           <h3><a class="feature-link" href="10k.html">10K ↗</a></h3>
-          <p>Released December 12, 2025.</p>
+          <p data-i18n-ru="Вышел 12 декабря 2025 года.">Released December 12, 2025.</p>
         </div>
       </article>
     </div>
@@ -144,23 +149,34 @@
 
   <section class="section section-left" id="music">
     <div class="section-head section-head-left">
-      <span class="section-code">MY MUSIC</span>
-      <h2>Releases</h2>
+      <span class="section-code" data-i18n-ru="МОЯ МУЗЫКА">MY MUSIC</span>
+      <h2 data-i18n-ru="Релизы">Releases</h2>
     </div>
 
     <div class="music-grid">
       <article class="music-card">
         <div class="cover-wrap">
-          <a class="cover-link" href="gymnopedie.html" aria-label="Open release details"><img src="IMG_6140.jpg" alt="IgoRacks — Gymnopédie No. 1">
+          <a class="cover-link" href="gymnopedie-2.html" aria-label="Open release details" data-aria-ru="Открыть страницу релиза"><img src="IMG_6602.JPG" alt="IgoRacks — Гимнопедия №2"></a>
+        </div>
+        <div class="music-info">
+          <div><h3 data-i18n-ru="Гимнопедия №2">Gymnopédie No. 2</h3><p data-i18n-ru="Сингл · 2026">Single · 2026</p></div>
+          <div class="platform-links">
+            <a href="https://open.spotify.com/track/0Ucd3ztDCQiJwywVzZs1ii" target="_blank" rel="noopener" title="Spotify" aria-label="Spotify"><i class="fa-brands fa-spotify"></i></a>
+          </div>
+        </div>
+      </article>
+      <article class="music-card">
+        <div class="cover-wrap">
+          <a class="cover-link" href="gymnopedie.html" aria-label="Open release details" data-aria-ru="Открыть страницу релиза"><img src="IMG_6140.jpg" alt="IgoRacks — Gymnopédie No. 1">
         </a></div>
         <div class="music-info">
           <div>
-            <h3>Gymnopédie No. 1</h3>
-            <p>Single</p>
+            <h3 data-i18n-ru="Гимнопедия №1">Gymnopédie No. 1</h3>
+            <p data-i18n-ru="Сингл">Single</p>
           </div>
           <div class="platform-links">
             <a href="https://open.spotify.com/search/IgoRacks%20Gymnop%C3%A9die%20No.%201" target="_blank" rel="noopener" title="Spotify"><i class="fa-brands fa-spotify"></i></a>
-            <a href="https://music.apple.com/us/artist/igoracks/1864368206%20Gymnop%C3%A9die%20No.%201" target="_blank" rel="noopener" title="Apple Music"><i class="fa-brands fa-apple"></i></a>
+            <a href="https://music.apple.com/us/artist/igoracks/1864368206" target="_blank" rel="noopener" title="Apple Music — artist profile" aria-label="Apple Music — artist profile" data-aria-ru="Apple Music — профиль артиста"><i class="fa-brands fa-apple"></i></a>
             <a href="https://music.youtube.com/search?q=IgoRacks%20Gymnop%C3%A9die%20No.%201" target="_blank" rel="noopener" title="YouTube Music"><i class="fa-brands fa-youtube"></i></a>
           </div>
         </div>
@@ -168,16 +184,16 @@
 
       <article class="music-card">
         <div class="cover-wrap">
-          <a class="cover-link" href="orca.html" aria-label="Open release details"><img src="ORCA%20COVER%20BEST.png" alt="IgoRacks — ORCA">
+          <a class="cover-link" href="orca.html" aria-label="Open release details" data-aria-ru="Открыть страницу релиза"><img src="ORCA%20COVER%20BEST.png" alt="IgoRacks — ORCA">
         </a></div>
         <div class="music-info">
           <div>
             <h3>ORCA</h3>
-            <p>Single · first English release</p>
+            <p data-i18n-ru="Сингл · первый релиз на английском">Single · first English release</p>
           </div>
           <div class="platform-links">
             <a href="https://open.spotify.com/search/IgoRacks%20ORCA" target="_blank" rel="noopener" title="Spotify"><i class="fa-brands fa-spotify"></i></a>
-            <a href="https://music.apple.com/us/artist/igoracks/1864368206%20ORCA" target="_blank" rel="noopener" title="Apple Music"><i class="fa-brands fa-apple"></i></a>
+            <a href="https://music.apple.com/us/artist/igoracks/1864368206" target="_blank" rel="noopener" title="Apple Music — artist profile" aria-label="Apple Music — artist profile" data-aria-ru="Apple Music — профиль артиста"><i class="fa-brands fa-apple"></i></a>
             <a href="https://music.youtube.com/search?q=IgoRacks%20ORCA" target="_blank" rel="noopener" title="YouTube Music"><i class="fa-brands fa-youtube"></i></a>
           </div>
         </div>
@@ -185,16 +201,16 @@
 
       <article class="music-card">
         <div class="cover-wrap">
-          <a class="cover-link" href="10k.html" aria-label="Open release details"><img src="10k_cover.JPG" alt="IgoRacks — 10K">
+          <a class="cover-link" href="10k.html" aria-label="Open release details" data-aria-ru="Открыть страницу релиза"><img src="10k_cover.JPG" alt="IgoRacks — 10K">
         </a></div>
         <div class="music-info">
           <div>
             <h3>10K</h3>
-            <p>Single · 2025</p>
+            <p data-i18n-ru="Сингл · 2025">Single · 2025</p>
           </div>
           <div class="platform-links">
             <a href="https://open.spotify.com/search/IgoRacks%2010K" target="_blank" rel="noopener" title="Spotify"><i class="fa-brands fa-spotify"></i></a>
-            <a href="https://music.apple.com/us/artist/igoracks/1864368206%2010K" target="_blank" rel="noopener" title="Apple Music"><i class="fa-brands fa-apple"></i></a>
+            <a href="https://music.apple.com/us/artist/igoracks/1864368206" target="_blank" rel="noopener" title="Apple Music — artist profile" aria-label="Apple Music — artist profile" data-aria-ru="Apple Music — профиль артиста"><i class="fa-brands fa-apple"></i></a>
             <a href="https://music.youtube.com/search?q=IgoRacks%2010K" target="_blank" rel="noopener" title="YouTube Music"><i class="fa-brands fa-youtube"></i></a>
           </div>
         </div>
@@ -204,11 +220,7 @@
 
 
   <section class="wiki-home" id="bio">
-    <div class="bio-language" role="group" aria-label="Biography language / Язык биографии">
-      <button type="button" data-bio-lang="ru" aria-pressed="false" aria-controls="bio-ru" lang="ru">ru</button>
-      <span aria-hidden="true">/</span>
-      <button type="button" data-bio-lang="en" aria-pressed="true" aria-controls="bio-en" lang="en">en</button>
-    </div>
+    <div class="site-language" role="group" aria-label="Language / Язык"><button type="button" data-site-lang="ru" aria-pressed="false" lang="ru">ru</button><span aria-hidden="true">/</span><button type="button" data-site-lang="en" aria-pressed="true" lang="en">en</button></div>
     <div id="bio-en" lang="en">
     <div class="wiki-home-label">BIOGRAPHY / WIKIPEDIA-STYLE DRAFT · OCTOBER 20, 2026</div>
     <div class="wiki-layout">
@@ -247,6 +259,7 @@
           <li>December 2025 — “10K” — single.</li>
           <li>2026 — “ORCA” — single; first single in English.</li>
           <li>2026 — “Gymnopédie No. 1” — track for Round 1 of the 19th Independent Rap Battle.</li>
+          <li>2026 — “Гимнопедия №2” (“Gymnopédie No. 2”) — single for Round 2 of the 19th Independent Rap Battle.</li>
           <li>2026 — “Grover” (new edition) — coming soon.</li>
         </ul>
         <h2 id="videography">Vlogs</h2>
@@ -317,6 +330,7 @@
           <li>Декабрь 2025 — «10K» — сингл.</li>
           <li>2026 — «ORCA» — сингл; первый релиз на английском языке.</li>
           <li>2026 — «Gymnopédie No. 1» — трек для первого раунда 19-го Независимого Рэп-Баттла.</li>
+          <li>2026 — «Гимнопедия №2» — сингл для второго раунда 19-го Независимого Рэп-Баттла.</li>
           <li>2026 — «Гровер» (новая редакция) — готовится к выходу.</li>
         </ul>
         <h2 id="videography-ru">Влоги</h2>
@@ -351,26 +365,26 @@
     </div>
   </section>
 
-  <section class="section section-left" id="feed" lang="ru" aria-labelledby="thoughts-heading">
+  <section class="section section-left" id="feed" aria-labelledby="thoughts-heading">
     <div class="section-head section-head-left">
-      <h2 id="thoughts-heading">feed</h2>
+      <h2 id="thoughts-heading" data-i18n-ru="лента">feed</h2>
     </div>
-    <p class="thoughts-meta">Мысли вслух · время Бангкока (UTC+07:00)</p>
-    <a class="thoughts-first" href="#post-1795370466927">К первой записи</a>
+    <p class="thoughts-meta" data-i18n-en="Thinking out loud · Bangkok time (UTC+07:00)">Мысли вслух · время Бангкока (UTC+07:00)</p>
+    <a class="thoughts-first" href="#post-1795370466927" data-i18n-en="Go to the first post">К первой записи</a>
     <!-- New entries go first. Keep original timestamps and permanent IDs unchanged.
          Timestamp is recorded when submitting the post; GitHub Pages deployment follows.
          Escape all post text as HTML. Never insert raw user markup. -->
     <ol class="thoughts-list">
       <li>
-        <article class="thought" id="post-1795370466927" aria-label="Запись IgoRacks">
-          <a class="thought-time" href="#post-1795370466927" aria-label="Ссылка на эту запись">
+        <article class="thought" id="post-1795370466927" aria-label="Запись IgoRacks" data-aria-en="IgoRacks post">
+          <a class="thought-time" href="#post-1795370466927" aria-label="Ссылка на эту запись" data-aria-en="Link to this post">
             <time datetime="2026-11-22T18:01:06.927Z">23/11/2026 · 01:01:06.927 <span>UTC+07:00</span></time>
           </a>
           <div class="thought-body">
-            <p>Всё-таки во всём виноват кофе. Смотрю на свой сейчас Инстаграм-аккаунт. Кофе — это просто какой-то разрушитель.</p>
-            <p>Он даёт иллюзию, снимает немного тревогу, но взамен забирает мощность и насыщенность твоей энергии, оставляя просто фактическое, ради галочки более длительное и кажущееся продуктивным существование.</p>
-            <p>Объявляю 2026 год годом борьбы с кофе для себя, потому что алкоголь я победил два года назад, табак я победил один год назад окончательно, и до этого побеждал не раз. Также год назад я победил сахар и сладкие кондитерские изделия. А вот кофе я не мог победить.</p>
-            <p>Сейчас без кофеина уже больше месяца. Я просто удивляюсь, в каком бреду я был предыдущие полгода, когда я пил кофе. Мне кажется, это был какой-то кофеиновый трип, похоже было на запой. Мозг работал значительно хуже. Не знаю, смогу ли я восстановиться, но пока чувствую улучшение.</p>
+            <p data-i18n-en="So it really was coffee all along. Looking at my Instagram account now, I realize coffee is basically a wrecking ball.">Всё-таки во всём виноват кофе. Смотрю на свой сейчас Инстаграм-аккаунт. Кофе — это просто какой-то разрушитель.</p>
+            <p data-i18n-en="It gives you an illusion and takes the edge off your anxiety, but in return it drains the power and intensity of your energy. All you're left with is a longer, seemingly productive existence, just for the sake of ticking boxes.">Он даёт иллюзию, снимает немного тревогу, но взамен забирает мощность и насыщенность твоей энергии, оставляя просто фактическое, ради галочки более длительное и кажущееся продуктивным существование.</p>
+            <p data-i18n-en="I'm declaring 2026 my year of fighting coffee. I beat alcohol two years ago, quit tobacco for good a year ago after several earlier attempts, and gave up sugar and sweets a year ago too. Coffee, though, was the one thing I couldn't beat.">Объявляю 2026 год годом борьбы с кофе для себя, потому что алкоголь я победил два года назад, табак я победил один год назад окончательно, и до этого побеждал не раз. Также год назад я победил сахар и сладкие кондитерские изделия. А вот кофе я не мог победить.</p>
+            <p data-i18n-en="I've been caffeine-free for over a month now. I'm amazed at the state I was in during the previous six months of drinking coffee. It felt like some kind of caffeine trip, almost like a prolonged binge. My brain was working noticeably worse. I don't know if I'll fully recover, but for now I feel better.">Сейчас без кофеина уже больше месяца. Я просто удивляюсь, в каком бреду я был предыдущие полгода, когда я пил кофе. Мне кажется, это был какой-то кофеиновый трип, похоже было на запой. Мозг работал значительно хуже. Не знаю, смогу ли я восстановиться, но пока чувствую улучшение.</p>
           </div>
         </article>
       </li>
@@ -381,30 +395,12 @@
 
 <footer>
   <span>© <span id="year"></span> IgoRacks</span>
-  <span>HIP-HOP ARTIST / PRODUCER / MIX ENGINEER</span>
+  <span data-i18n-ru="ХИП-ХОП АРТИСТ / ПРОДЮСЕР / ЗВУКОРЕЖИССЁР">HIP-HOP ARTIST / PRODUCER / MIX ENGINEER</span>
   <span>IR-001</span>
 </footer>
 
 <script src="script.js"></script>
-<script>
-(() => {
-  const bio = document.getElementById('bio');
-  const buttons = bio.querySelectorAll('[data-bio-lang]');
-  function switchBio(language) {
-    if (language !== 'ru' && language !== 'en') return;
-    bio.querySelector('#bio-en').hidden = language !== 'en';
-    bio.querySelector('#bio-ru').hidden = language !== 'ru';
-    buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.bioLang === language)));
-  }
-  buttons.forEach(button => button.addEventListener('click', () => switchBio(button.dataset.bioLang)));
-  function revealLinkedSection() {
-    const target = document.getElementById(location.hash.slice(1));
-    if (target && target.closest('#bio-ru')) switchBio('ru');
-    else if (target && target.closest('#bio-en')) switchBio('en');
-  }
-  window.addEventListener('hashchange', revealLinkedSection);
-  revealLinkedSection();
-})();
-</script>
+
+<script src="i18n.js?v=20261203"></script>
 </body>
 </html>

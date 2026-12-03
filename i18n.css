@@ -1,0 +1,15 @@
+/* Shared language selector: keeps the existing visual system. */
+.site-language{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 14px;font:1rem/1.4 "Space Mono",monospace;color:#999}
+.site-language button{appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;padding:8px 14px;min-height:44px;color:#aaa;font:inherit;cursor:pointer}
+.site-language button[aria-pressed="true"]{color:#fff;border-bottom-color:var(--red,#e02a2a)}
+.site-language button:hover{color:#fff}
+.site-language button:focus-visible{outline:2px solid var(--red,#e02a2a);outline-offset:3px}
+.release-page>.site-language,.wiki-page>.site-language{justify-content:flex-end;margin:12px 0 0}
+#bio [hidden]{display:none!important}
+html[lang="ru"] .release-title{font-family:"Oswald",Arial,sans-serif;font-weight:700;overflow-wrap:anywhere}
+.release-title{overflow-wrap:anywhere}
+.release-stream{display:inline-block;border:1px solid var(--red,#e02a2a);padding:10px 16px;font:700 .85rem/1.5 "Space Mono",monospace}
+.release-stream:hover,.release-stream:focus-visible{color:#fff;border-color:#fff}
+@media(max-width:480px){.release-title{font-size:clamp(2.5rem,12vw,4.5rem)}}
+
+#bio>.site-language{margin-bottom:22px}
