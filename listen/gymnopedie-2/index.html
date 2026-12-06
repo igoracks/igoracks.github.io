@@ -9,15 +9,34 @@
 </style></head><body><main>
 <header class="top"><a class="brand" href="/">IGORACKS / OFFICIAL</a><div class="languages" role="group" aria-label="Language / Язык"><button type="button" data-lang="ru" aria-pressed="true">RU</button><button type="button" data-lang="en" aria-pressed="false">EN</button></div></header>
 <img class="art" src="/IMG_6602.JPG" alt="IgoRacks — Гимнопедия №2">
-<div class="heading"><div class="artist">IGORACKS</div><h1 data-en="Gymnopédie No. 2">Гимнопедия №2</h1><p class="hint" data-en="Choose your music platform">Выбери музыкальную площадку</p></div>
+<div class="heading"><div class="artist">IGORACKS</div><h1 data-ru="Гимнопедия №2" data-en="Gymnopédie No. 2">Гимнопедия №2</h1><p class="hint" data-en="Choose your music platform">Выбери музыкальную площадку</p></div>
 <nav class="services" aria-label="Music platforms"><a class="service" href="https://open.spotify.com/track/0Ucd3ztDCQiJwywVzZs1ii" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-spotify" aria-hidden="true" style="color:#1ed760"></i><span class="name">Spotify</span><span class="action" data-en="Play">Слушать</span><span class="arrow" aria-hidden="true">↗</span></a>
-<a class="service" href="https://music.apple.com/us/search?term=IgoRacks%20Gymnop%C3%A9die%20No.%202" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-apple" aria-hidden="true" style="color:#fa586a"></i><span class="name">Apple Music</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
-<a class="service" href="https://music.youtube.com/search?q=IgoRacks%20Gymnop%C3%A9die%20No.%202" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-youtube" aria-hidden="true" style="color:#ff4040"></i><span class="name">YouTube Music</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
-<a class="service" href="https://music.yandex.ru/search?text=IgoRacks%20%D0%93%D0%B8%D0%BC%D0%BD%D0%BE%D0%BF%D0%B5%D0%B4%D0%B8%D1%8F%20%E2%84%962" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-yandex" aria-hidden="true" style="color:#ffd52c"></i><span class="name">Яндекс Музыка</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
-<a class="service" href="https://vk.com/audio?q=IgoRacks%20%D0%93%D0%B8%D0%BC%D0%BD%D0%BE%D0%BF%D0%B5%D0%B4%D0%B8%D1%8F%20%E2%84%962" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-vk" aria-hidden="true" style="color:#77aaff"></i><span class="name">VK Музыка</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
+<a class="service" href="https://music.youtube.com/playlist?list=OLAK5uy_kzn2-Llc_nIG-CceOdcN45hg5JOCLpRmQ&amp;si=2vn1ICBMt_Ba2-BY&amp;drli=1" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-youtube" aria-hidden="true" style="color:#ff4040"></i><span class="name">YouTube Music</span><span class="action" data-en="Play">Слушать</span><span class="arrow" aria-hidden="true">↗</span></a>
+<a class="service" href="https://music.yandex.ru/search?text=IgoRacks%20%D0%93%D0%B8%D0%BC%D0%BD%D0%BE%D0%BF%D0%B5%D0%B4%D0%B8%D1%8F%20%E2%84%962" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-yandex" aria-hidden="true" style="color:#ffd52c"></i><span class="name" data-en="Yandex Music">Яндекс Музыка</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
+<a class="service" href="https://vk.com/audio?q=IgoRacks%20%D0%93%D0%B8%D0%BC%D0%BD%D0%BE%D0%BF%D0%B5%D0%B4%D0%B8%D1%8F%20%E2%84%962" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-vk" aria-hidden="true" style="color:#77aaff"></i><span class="name" data-en="VK Music">VK Музыка</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a>
 <a class="service" href="https://www.deezer.com/search/IgoRacks%20Gymnop%C3%A9die%20No.%202" target="_blank" rel="noopener noreferrer"><i class="fa-brands fa-deezer" aria-hidden="true" style="color:#b38aff"></i><span class="name">Deezer</span><span class="action" data-en="Search">Найти</span><span class="arrow" aria-hidden="true">↗</span></a></nav>
 <p class="note" data-en="Search buttons open platform search results; direct release links have not yet been confirmed for those services.">Кнопки «Найти» открывают поиск: прямые ссылки на этих площадках пока не подтверждены.</p>
 <footer><a href="/gymnopedie-2.html" data-en="About the release">О релизе</a> · <a href="/">igoracks.github.io</a><br>© 2026 IgoRacks</footer>
 </main><script>
-const nodes=[...document.querySelectorAll('[data-en]')];nodes.forEach(n=>n.dataset.ru=n.textContent);function lang(l){document.documentElement.lang=l;nodes.forEach(n=>n.textContent=n.dataset[l]);document.querySelectorAll('[data-lang]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.lang===l)))}document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>lang(b.dataset.lang)));
+(() => {
+  const key = 'igoracks.site.language';
+  const nodes = [...document.querySelectorAll('[data-en]')].map(el => ({
+    el, ru: el.getAttribute('data-ru') || el.textContent, en: el.getAttribute('data-en')
+  }));
+  const buttons = [...document.querySelectorAll('[data-lang]')];
+  function setLanguage(lang, persist = true) {
+    if (lang !== 'ru' && lang !== 'en') return;
+    document.documentElement.lang = lang;
+    document.title = lang === 'ru' ? 'IgoRacks — Гимнопедия №2 | Слушать' : 'IgoRacks — Gymnopédie No. 2 | Listen';
+    for (const node of nodes) node.el.textContent = node[lang];
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.lang === lang));
+    document.querySelector('.services').setAttribute('aria-label', lang === 'ru' ? 'Музыкальные площадки' : 'Music platforms');
+    if (persist) { try { localStorage.setItem(key, lang); } catch (_) {} }
+  }
+  for (const button of buttons) button.addEventListener('click', () => setLanguage(button.dataset.lang));
+  let preferred = 'ru';
+  try { const saved = localStorage.getItem(key); if (saved === 'en' || saved === 'ru') preferred = saved; } catch (_) {}
+  setLanguage(preferred, false);
+  window.addEventListener('storage', event => { if (event.key === key) setLanguage(event.newValue, false); });
+})();
 </script></body></html>
