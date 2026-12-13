@@ -31,7 +31,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True}
+def health():return {"ok":True,"version":"0.4-popart"}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -147,10 +147,136 @@ def alignment_selftest():
     assert 1 not in x and build_word_records(src,x,2)[-1]["run"]==1
 
 
+
+def exact_windows(words,length,seconds):
+    if length+0.001<seconds:
+        raise ValueError(f"Песня короче {seconds} секунд. Выбери меньшую длительность.")
+    last=max(0.,length-seconds)
+    starts={0.,last}
+    for w in words:
+        starts.add(round(max(0.,min(last,w["start"]-.08)),3))
+    def score(s):
+        return sum(min(s+seconds,w["end"])-max(s,w["start"]) for w in words if w["end"]>s and w["start"]<s+seconds)
+    ranked=sorted(((s,score(s)) for s in starts),key=lambda x:(-x[1],x[0]))
+    if not ranked or ranked[0][1]<=0:raise ValueError("Нет размеченных слов")
+    # First preview uses the densest region. Other clips use other useful windows.
+    useful=[s for s,c in ranked if c>=ranked[0][1]*.55]
+    first=useful[0]; rest=useful[1:];random.Random(917).shuffle(rest)
+    return [first]+rest
+
+def popart_events(duration,seed):
+    rng=random.Random(9921+seed)
+    palettes=[
+      ("#16131F","#F6C744","#F04D77","#79E3DB"),
+      ("#171626","#FA6E38","#F9D85D","#8EA7FF"),
+      ("#121B23","#70E0B0","#F7CB4D","#F56D83"),
+      ("#191626","#BA9AFF","#FF6F8D","#F6E24C"),
+      ("#121B24","#5AC6FF","#FCE15C","#FD7859"),
+      ("#181717","#F4DB5C","#E9EFE9","#F65052")]
+    def asscolor(c):return "&H"+c[5:7]+c[3:5]+c[1:3]+"&"
+    def stamp(t):
+        n=round(t*100);h,n=divmod(n,360000);m,n=divmod(n,6000);s,c=divmod(n,100)
+        return f"{h}:{m:02}:{s:02}.{c:02}"
+    events=[]
+    def vector(a,b,layer,path,fill,outline="#13121A",border=0,x=0,y=0,x2=None,y2=None,extra=""):
+        pos=rf"\an7\pos({x},{y})" if x2 is None else rf"\an7\move({x},{y},{x2},{y2})"
+        tags=pos+rf"\p1\bord{border}\shad0\1c{asscolor(fill)}\3c{asscolor(outline)}"+extra
+        events.append(f"Dialogue: {layer},{stamp(a)},{stamp(b)},Art,,0,0,0,,{{{tags}}}{path}")
+    def rect(w,h):return f"m 0 0 l {w} 0 {w} {h} 0 {h}"
+    def ellipse(w,h):
+        x=w//2;y=h//2;kx=round(x*.5523);ky=round(y*.5523)
+        return f"m {x} 0 b {x+kx} 0 {w} {y-ky} {w} {y} b {w} {y+ky} {x+kx} {h} {x} {h} b {x-kx} {h} 0 {y+ky} 0 {y} b 0 {y-ky} {x-kx} 0 {x} 0"
+    def burst(size,n=12):
+        pts=[]
+        for j in range(n*2):
+            t=j*math.pi/n;radius=size/2*(1 if j%2==0 else .54)
+            pts.append(f"{round(size/2+math.cos(t)*radius)} {round(size/2+math.sin(t)*radius)}")
+        return "m "+pts[0]+" l "+" ".join(pts[1:])
+    def motif(kind,a,b,x,y,dx,dy,c1,c2,c3):
+        def part(path,fill,ox=0,oy=0,border=8,layer=2):
+            vector(a,b,layer,path,fill,border=border,x=x+ox,y=y+oy,x2=x+ox+dx,y2=y+oy+dy)
+        if kind==0: # vinyl record
+            part(ellipse(380,380),"#191820")
+            part(ellipse(310,310),"#393744",35,35,4)
+            part(ellipse(240,240),"#191820",70,70,4)
+            part(ellipse(130,130),c1,125,125,5)
+            part(ellipse(28,28),"#F9EDCD",176,176,4)
+            part("m 0 0 l 98 0 98 12 0 12",c3,51,92,0)
+        elif kind==1: # boombox
+            part(rect(430,220),c2)
+            part(rect(190,40),"#191820",120,-34,5)
+            part(ellipse(140,140),"#22212A",22,58)
+            part(ellipse(140,140),"#22212A",268,58)
+            part(ellipse(73,73),c1,55,92,4)
+            part(ellipse(73,73),c1,302,92,4)
+            part(rect(90,61),"#F9EDCD",169,76,5)
+            part(rect(70,14),c3,180,94,0)
+            part(rect(370,22),"#191820",30,18,2)
+        elif kind==2: # crown
+            part("m 0 0 l 84 85 165 0 250 85 330 0 300 200 30 200",c1)
+            part(rect(270,41),c2,30,158,6)
+            for ox,oy in [(0,0),(156,0),(318,0)]:part(ellipse(28,28),c3,ox-8,oy-14,4)
+            part(ellipse(39,39),c3,146,118,4)
+        elif kind==3: # cash stack
+            part(rect(410,190),"#448B72",0,35)
+            part(rect(410,190),"#75D7A6",0,17)
+            part(rect(410,190),"#D6EFA6")
+            part(rect(370,150),"#72B68C",20,20,4)
+            part(ellipse(115,115),"#DAF2AA",148,37,5)
+            part("m 20 0 l 50 0 50 12 28 12 28 23 50 23 50 58 20 58 20 47 39 47 39 35 17 35 17 12 20 12", "#205941",181,64,0)
+            part(rect(74,190),c1,278,0,5)
+        else: # studio microphone
+            part(rect(120,240),c2,125,0)
+            for k in range(7):part(rect(96,10),"#1C1A24",137,22+25*k,0)
+            part("m 0 0 l 17 0 17 102 42 135 110 135 135 102 135 0 152 0 152 108 121 153 31 153 0 108",c1,109,122,5)
+            part(rect(22,87),c1,174,273,5)
+            part(rect(158,24),c1,106,351,5)
+    # Different comic panels every three seconds; all motifs actually move on screen.
+    for scene in range(math.ceil(duration/3.0)):
+        a=scene*3.;b=min(duration,a+3.)
+        dark,c1,c2,c3=palettes[(seed+scene)%len(palettes)]
+        vector(a,b,0,rect(1080,1920),dark)
+        vector(a,b,0,"m 0 0 l 1080 0 1080 505 0 810",c1)
+        vector(a,b,0,"m 0 0 l 1080 0 1080 690 0 390",c2,x=0,y=1230)
+        # Ben-Day dots, visible outside the central caption strip.
+        dots=[]
+        for row in range(8):
+            for col in range(13):
+                xx=col*90+(row%2)*42;yy=row*77
+                dots.append(f"m {xx} {yy} l {xx+14} {yy} {xx+14} {yy+14} {xx} {yy+14}")
+        pattern=" ".join(dots)
+        vector(a,b,1,pattern,dark,x=-90,y=-80,x2=0,y2=-3)
+        vector(a,b,1,pattern,dark,x=0,y=1350,x2=-90,y2=1280)
+        vector(a,b,1,burst(560,14),c3,border=11,x=-120,y=170,x2=130,y2=40,extra=r"\frz-9\t(\frz12)")
+        vector(a,b,1,burst(490,12),c1,border=11,x=705,y=1410,x2=510,y2=1300,extra=r"\frz12\t(\frz-12)")
+        motif((seed+scene)%5,a,b,100,330,340,-150,c1,c2,c3)
+        motif((seed+scene+2)%5,a,b,620,1360,-370,115,c3,c1,c2)
+        # Small moving comic sparks; layered black outlines and strong accent colors.
+        for k in range(6):
+            x=rng.randrange(50,980); y=rng.choice([rng.randrange(70,270),rng.randrange(1590,1800)])
+            size=rng.randrange(48,125)
+            vector(a,b,2,burst(size,4),c3,border=5,x=x,y=y,x2=x+rng.randrange(-120,120),y2=y+rng.randrange(-85,85),extra=r"\fscx80\fscy80\t(0,900,\fscx120\fscy120)\t(900,2400,\fscx80\fscy80)")
+        # A dark central panel keeps the lyric text readable above moving graphics.
+        vector(a,b,3,rect(1080,450),dark,x=0,y=735)
+        vector(a,b,3,rect(1080,12),c3,x=0,y=735)
+        vector(a,b,3,rect(1080,12),c3,x=0,y=1173)
+    return events
+
+def video_selftest():
+    words=[{"start":1.0,"end":2.0},{"start":7.0,"end":8.0},{"start":42.0,"end":43.0}]
+    for d in (15,30):
+        for s in exact_windows(words,50.,d):
+            assert s>=0 and abs((s+d)-s-d)<1e-6 and s+d<=50.001
+    events=popart_events(30,0)
+    assert any(r"\move(" in x for x in events)
+    assert any("0:00:27.00,0:00:30.00" in x for x in events)
+
+
 def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
     ROOT=BASE/job_id
     length=duration(master)
     if not 5<=length<=600:raise ValueError("Песня должна длиться от 5 секунд до 10 минут")
+    if length+.001<clip_seconds:raise ValueError(f"Песня короче выбранных {clip_seconds} секунд.")
     if vocal and abs(duration(vocal)-length)>0.2:raise ValueError("Вокал и мастер должны иметь одинаковое начало и длительность")
     update(job_id,message="AI сопоставляет твой текст с аудио. Это самая тяжёлая операция.")
     section=re.compile(r"^\s*\[?\s*(intro|outro|verse|chorus|hook|bridge|куплет|припев|интро|аутро)(?:\s+\d+)?\s*\]?\s*:?\s*$",re.I)
@@ -184,7 +310,7 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     estimated=sum(w["method"]=="estimated" for w in words)
     missing=len(src)-len(words)
     report=f"Размечено {len(words)}/{len(src)} слов. Приблизительных: {estimated}. Без таймкодов: {missing}. "
-    if missing:report+="Неразмеченные участки исключены из клипов. "
+    if missing:report+="На участках без таймкодов субтитры пропущены, музыка и анимация продолжаются. "
     (ROOT/"sync.json").write_text(json.dumps({"words":words,"total":len(src),"estimated":estimated,"missing":missing,"anchors":anchors},ensure_ascii=False,indent=2),encoding="utf8")
     print("ALIGNMENT:",report,flush=True)
     update(job_id,alignment_report=report)
@@ -195,23 +321,11 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     for w in words:
         if not groups or groups[-1][-1]["run"]!=w["run"] or groups[-1][-1]["line"]!=w["line"] or len(groups[-1])>=4 or len(" ".join(x["word"] for x in groups[-1])+w["word"])>28:groups.append([])
         groups[-1].append(w)
-    run_ends={}
-    for w in words:run_ends[w["run"]]=min(length,w["end"]+.10)
-    candidates=[]
-    for g in groups:
-        run=g[0]["run"];s=max(0,g[0]["start"]-.08);e=run_ends[run]
-        if e-s>=5:candidates.append((s,e,run))
-    if not candidates:raise ValueError(report+"Нет непрерывного размеченного фрагмента от 5 секунд. Попробуй small или чистый вокал.")
-    long=[x for x in candidates if x[1]-x[0]>=clip_seconds-2]
-    starts=long or candidates
-    random.Random(917).shuffle(starts)
+    starts=exact_windows(words,length,clip_seconds)
     backgrounds=sorted(p for p in (ROOT/"backgrounds").iterdir() if p.suffix.lower() in (".mp4",".mov",".mkv",".webm"))
     def clip_plan(i):
-        s,limit,run=starts[i%len(starts)]
-        target=min(limit,s+clip_seconds+[-2,0,2,1,-1][i%5])
-        ends=[min(limit,g[-1]["end"]+.1) for g in groups if g[0]["run"]==run and s+5<=g[-1]["end"]+.1<=min(limit,target+1.5)]
-        e=min(ends,key=lambda a:abs(a-target)) if ends else target
-        return dict(start=s,end=e,theme=i%10,mode=["karaoke","word","line"][i%3],run=run)
+        s=starts[i%len(starts)]
+        return dict(start=s,end=s+clip_seconds,theme=i%10,mode=["karaoke","word","line"][i%3])
     def ts(t):
         n=max(0,round(t*100)); h,n=divmod(n,360000); m,n=divmod(n,6000); s,c=divmod(n,100)
         return f"{h}:{m:02}:{s:02}.{c:02}"
@@ -231,17 +345,17 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     [V4+ Styles]
     Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
     Style: Main,DejaVu Sans,74,&H00FFFFFF,&H00FFFFFF,&H00111111,&H66000000,-1,0,0,0,100,100,0,0,1,5,1,5,100,140,0,1
+    Style: Art,DejaVu Sans,20,&H00FFFFFF,&H00FFFFFF,&H00111111,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
     Style: Brand,DejaVu Sans,31,&H00FFFFFF,&H00FFFFFF,&H00111111,&H00000000,0,0,0,0,100,100,1,0,1,2,0,5,100,140,0,1
     [Events]
     Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     """
-            events=[]
+            events=[] if backgrounds else popart_events(d,i)
             def add(a,b,t,style="Main"):
                 a=max(0,a-s);b=min(d,b-s)
-                if round(b*100)>round(a*100):events.append(f"Dialogue: 0,{ts(a)},{ts(b)},{style},,0,0,0,,{t}")
+                if round(b*100)>round(a*100):events.append(f"Dialogue: 4,{ts(a)},{ts(b)},{style},,0,0,0,,{t}")
             pos=r"{\pos(510,"+str([860,960,1080][i%3])+")}"
             for g in groups:
-                if g[0]["run"]!=plan["run"]:continue
                 g=[w for w in g if w["end"]>s and w["start"]<e]
                 if not g:continue
                 if plan["mode"]=="line":
@@ -251,31 +365,19 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
                         if plan["mode"]=="word": t=pos+ac(accent)+r"{\fs92\fscx90\fscy90\t(0,90,\fscx100\fscy100)}"+safe(w["word"])
                         else:t=pos+" ".join((ac(accent) if j==k else ac("#cccccc"))+safe(x["word"]) for j,x in enumerate(g))
                         add(w["start"],w["end"],t)
-            add(s,e,r"{\pos(510,220)}"+safe(artist),"Brand")
-            add(s,e,r"{\pos(510,1460)}"+safe(title),"Brand")
+            add(s,e,r"{\pos(510,680)\fs42}"+safe(artist),"Brand")
+            add(s,e,r"{\pos(510,1250)\fs40}"+safe(title),"Brand")
             ass.write_text("\n".join(line.lstrip() for line in header.splitlines())+"\n"+"\n".join(events)+"\n",encoding="utf8")
             W=resolution;H=round(W*16/9/2)*2
             if backgrounds:
                 inputs=["-stream_loop","-1","-i",backgrounds[i%len(backgrounds)]]
                 vf=f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,eq=brightness=-0.15"
             else:
-                r=random.Random(917+i);im=Image.new("RGB",(540,960),base);draw=ImageDraw.Draw(im)
-                cx,cy=r.randint(90,450),r.randint(160,800)
-                def rgb(c):return tuple(int(c[j:j+2],16) for j in (1,3,5))
-                for rad in range(650,10,-8):
-                    f=(1-rad/650)*.85; col=tuple(round(a+(b-a)*f) for a,b in zip(rgb(base),rgb(mid)))
-                    draw.ellipse((cx-rad,cy-rad,cx+rad,cy+rad),fill=col)
-                im=im.filter(ImageFilter.GaussianBlur(35));draw=ImageDraw.Draw(im,"RGBA")
-                for j in range(18):
-                    rr=j*33+20
-                    if i%2:draw.line((j*50-400,0,j*50,960),fill=(*rgb(accent),24),width=2)
-                    else:draw.ellipse((cx-rr,cy-rr,cx+rr,cy+rr),outline=(*rgb(accent),25),width=2)
-                im.save(p/"bg.png")
-                inputs=["-i",p/"bg.png"]
-                vf=f"scale={W*2}:{H*2},zoompan=z='min(1+on*0.0005,1.25)':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={math.ceil(d*30)+2}:s={W}x{H}:fps=30"
+                inputs=["-f","lavfi","-i",f"color=c=0x16131F:s={W}x{H}:r=30"]
+                vf="null"
             local=p/"clip.mp4"
             cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","2",*inputs,"-ss",str(s),"-i",master,"-map","0:v:0","-map","1:a:0","-t",str(d),"-vf",vf+",ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","2","-preset","veryfast","-crf","22","-c:a","aac","-b:a","192k","-movflags","+faststart",local],cwd=p)
-            if duration(local)<d-.3:raise RuntimeError("Неполный клип")
+            if abs(duration(local)-clip_seconds)>.10:raise RuntimeError(f"Неверная длительность видео: {duration(local):.3f} вместо {clip_seconds} сек.")
             partial=output.with_suffix(".partial.mp4");shutil.copyfile(local,partial);partial.replace(output)
         return plan
 
@@ -286,7 +388,7 @@ def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,reso
     try:
         with worker_lock:
             r=prepare(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution)
-            update(j,status="preview",message="Первый ролик готов. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию перед пакетным рендером.",render=r,done=1)
+            update(j,status="preview",message=f"Первый ролик готов · {clip_seconds} секунд. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию перед пакетным рендером.",render=r,done=1)
     except Exception as e:update(j,status="error",message=str(e))
 def batch(j):
     try:
@@ -351,3 +453,5 @@ def download(j:str,kind:str):
     f=BASE/j/{"preview":"preview.mp4","clips":"clips.zip","sync":"sync.json"}[kind]
     if not f.is_file() or kind=="clips" and jobs[j]["status"]!="complete":raise HTTPException(404)
     return FileResponse(f,media_type={"preview":"video/mp4","clips":"application/zip","sync":"application/json"}[kind],filename=None if kind=="preview" else f.name)
+
+video_selftest()
