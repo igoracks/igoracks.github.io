@@ -11,6 +11,144 @@ jobs={}
 lock=threading.Lock()
 models={}
 worker_lock=threading.Lock()
+
+# Durable object storage is the source of truth. No permanent output on the VM.
+from fastapi.responses import RedirectResponse
+S3=None
+BUCKET=os.getenv("RACKS_S3_BUCKET","")
+STORAGE_OK=False
+STORAGE_ERROR="Хранилище ещё не проверено"
+STORE_LOCK=threading.RLock()
+def s3():
+    global S3
+    if S3 is None:
+        import boto3
+        from botocore.config import Config
+        if not all(os.getenv("RACKS_S3_"+k) for k in ("BUCKET","ENDPOINT","KEY","SECRET")):
+            raise RuntimeError("Постоянное хранилище не подключено")
+        S3=boto3.client("s3",endpoint_url=os.environ["RACKS_S3_ENDPOINT"],region_name=os.getenv("RACKS_S3_REGION","auto"),aws_access_key_id=os.environ["RACKS_S3_KEY"],aws_secret_access_key=os.environ["RACKS_S3_SECRET"],config=Config(signature_version="s3v4",s3={"addressing_style":os.getenv("RACKS_S3_STYLE","virtual") .replace("virtual-host","virtual")},connect_timeout=10,read_timeout=60,retries={"max_attempts":5,"mode":"standard"},request_checksum_calculation="when_required",response_checksum_validation="when_required"))
+    return S3
+def obj(j,name):return "jobs/"+j+"/"+name
+def put_json(j,name,value):
+    s3().put_object(Bucket=BUCKET,Key=obj(j,name),Body=json.dumps(value,ensure_ascii=False).encode("utf8"),ContentType="application/json")
+def get_json(j,name):
+    body=s3().get_object(Bucket=BUCKET,Key=obj(j,name))["Body"]
+    try:return json.loads(body.read())
+    finally:body.close()
+def exists(j,name):
+    from botocore.exceptions import ClientError
+    try:s3().head_object(Bucket=BUCKET,Key=obj(j,name));return True
+    except ClientError as e:
+        if str(e.response["Error"]["Code"]) in ("404","NoSuchKey","NotFound"):return False
+        raise
+def upload_obj(j,name,path,ctype="application/octet-stream"):
+    from boto3.s3.transfer import TransferConfig
+    s3().upload_file(str(path),BUCKET,obj(j,name),ExtraArgs={"ContentType":ctype},Config=TransferConfig(multipart_threshold=8*1024**2,multipart_chunksize=8*1024**2,max_concurrency=1,use_threads=False))
+    if s3().head_object(Bucket=BUCKET,Key=obj(j,name))["ContentLength"]!=path.stat().st_size:raise RuntimeError("Хранилище не подтвердило размер файла")
+def fetch_obj(j,name,path):
+    from boto3.s3.transfer import TransferConfig
+    path.parent.mkdir(parents=True,exist_ok=True)
+    if not path.is_file():
+        s3().download_file(BUCKET,obj(j,name),str(path),Config=TransferConfig(max_concurrency=1,use_threads=False))
+def signed(j,name,filename=None):
+    params=dict(Bucket=BUCKET,Key=obj(j,name))
+    if filename:params["ResponseContentDisposition"]='attachment; filename="'+filename+'"'
+    return s3().generate_presigned_url("get_object",Params=params,ExpiresIn=3600)
+def keys(prefix):
+    for page in s3().get_paginator("list_objects_v2").paginate(Bucket=BUCKET,Prefix=prefix):
+        for x in page.get("Contents",[]):yield x["Key"]
+def save_state(j):
+    with STORE_LOCK:
+        with lock:state={k:v for k,v in jobs[j].items() if k!="render"}
+        put_json(j,"state.json",state)
+def require_storage():
+    if not STORAGE_OK:raise HTTPException(503,"Постоянное хранилище недоступно. Генерация остановлена для защиты файлов.")
+def verify_storage():
+    global STORAGE_OK,STORAGE_ERROR
+    try:
+        key="health/"+secrets.token_hex(8)
+        s3().put_object(Bucket=BUCKET,Key=key,Body=b"racks-storage-v1")
+        body=s3().get_object(Bucket=BUCKET,Key=key)["Body"]
+        try:assert body.read()==b"racks-storage-v1"
+        finally:body.close()
+        s3().delete_object(Bucket=BUCKET,Key=key)
+        STORAGE_OK=True;STORAGE_ERROR=""
+        print("DURABLE STORAGE VERIFIED: write/read/delete",flush=True)
+    except Exception as e:
+        STORAGE_OK=False;STORAGE_ERROR=type(e).__name__
+        print("DURABLE STORAGE FAILED:",type(e).__name__,flush=True)
+    return STORAGE_OK
+class MultipartZip:
+    def __init__(self,j,name):
+        self.key=obj(j,name);self.buf=bytearray();self.parts=[];self.pos=0;self.finished=False
+        self.uid=s3().create_multipart_upload(Bucket=BUCKET,Key=self.key,ContentType="application/zip")["UploadId"]
+    def tell(self):return self.pos
+    def seek(self,*a):raise OSError("stream")
+    def flush(self):pass
+    def _part(self,data):
+        n=len(self.parts)+1
+        r=s3().upload_part(Bucket=BUCKET,Key=self.key,UploadId=self.uid,PartNumber=n,Body=data)
+        self.parts.append({"PartNumber":n,"ETag":r["ETag"]})
+    def write(self,b):
+        self.buf.extend(b);self.pos+=len(b)
+        while len(self.buf)>=8*1024**2:
+            self._part(bytes(self.buf[:8*1024**2]));del self.buf[:8*1024**2]
+        return len(b)
+    def finish(self):
+        if self.buf:self._part(bytes(self.buf));self.buf.clear()
+        s3().complete_multipart_upload(Bucket=BUCKET,Key=self.key,UploadId=self.uid,MultipartUpload={"Parts":self.parts})
+        self.finished=True
+    def abort(self):
+        if not self.finished:s3().abort_multipart_upload(Bucket=BUCKET,Key=self.key,UploadId=self.uid)
+def archive_remote(j,count):
+    sink=MultipartZip(j,"clips.zip")
+    try:
+        with zipfile.ZipFile(sink,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
+            for i in range(1,count+1):
+                name=f"clip_{i:03}.mp4"
+                body=s3().get_object(Bucket=BUCKET,Key=obj(j,"videos/"+name))["Body"]
+                try:
+                    with z.open(name,"w",force_zip64=True) as out:
+                        for block in body.iter_chunks(chunk_size=1024*1024):out.write(block)
+                finally:body.close()
+        sink.finish()
+    except BaseException:
+        sink.abort();raise
+def restore_local(j,cfg):
+    root=BASE/j;root.mkdir(exist_ok=True);(root/"backgrounds").mkdir(exist_ok=True)
+    fetch_obj(j,"master.audio",root/"master.audio")
+    if cfg.get("vocal"):fetch_obj(j,"vocal.audio",root/"vocal.audio")
+    if cfg.get("background"):fetch_obj(j,"background.mp4",root/"backgrounds"/"background.mp4")
+    return root
+def recover_jobs():
+    if not verify_storage():return
+    active=[]
+    try:
+        for key in keys("jobs/"):
+            if not re.fullmatch(r"jobs/(?:cap-)?[0-9a-f]{32}/state\.json",key):continue
+            j=key.split("/")[1]
+            state=get_json(j,"state.json")
+            with lock:jobs[j]=state
+            if state.get("status") in ("working","batch"):active.append(j)
+        print("RESTORED JOBS:",len(jobs),flush=True)
+    except Exception as e:
+        global STORAGE_OK
+        STORAGE_OK=False;print("RESTORE FAILED:",type(e).__name__,flush=True);return
+    for j in active:
+        try:
+            cfg=get_json(j,"config.json")
+            if j.startswith("cap-"):
+                root=BASE/j;root.mkdir(exist_ok=True)
+                fetch_obj(j,"input.video",root/"input.video")
+                cap_process(j,root,cfg)
+            elif jobs[j]["status"]=="batch":batch(j)
+            else:first(j,None,None,cfg["lyrics"],cfg["artist"],cfg["title"],cfg["language"],cfg["model"],cfg["seconds"],1080)
+        except Exception as e:
+            update(j,status="error",message="Восстановление: "+str(e))
+@app.on_event("startup")
+def startup_storage():
+    threading.Thread(target=recover_jobs,daemon=True).start()
+
 def get_model(name):
     import torch, stable_whisper
     torch.set_num_threads(2)
@@ -31,7 +169,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.4.1-memory"}
+def health():return {"ok":True,"version":"0.5-vault","storage":STORAGE_OK}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -42,6 +180,7 @@ def duration(p):
     return float(cmd(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",p]).strip())
 def update(j,**kw):
     with lock: jobs[j].update(kw)
+    if STORAGE_OK and ("status" in kw or "done" in kw or "alignment_report" in kw):save_state(j)
 
 def lyric_norm(x):
     return "".join(c for c in unicodedata.normalize("NFKC",x).casefold().replace("ё","е") if c.isalnum())
@@ -348,7 +487,9 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
         err=ROOT/"alignment-error.txt"
         raise RuntimeError(err.read_text(encoding="utf8") if err.exists() else f"Процесс AI завершился с кодом {proc.returncode}. Возможна нехватка памяти.")
     result=json.loads((ROOT/"alignment-result.json").read_text(encoding="utf8"))
-    update(job_id,alignment_report=result["report"],message="AI завершён. Память освобождена. Рендер первого ролика.")
+    upload_obj(job_id,"alignment-result.json",ROOT/"alignment-result.json","application/json")
+    if (ROOT/"sync.json").exists():upload_obj(job_id,"sync.json",ROOT/"sync.json","application/json")
+    update(job_id,alignment_report=result["report"],message="AI завершён. Таймкоды сохранены. Рендер первого ролика.")
     print("ALIGNMENT WORKER EXITED; rendering without model in memory",flush=True)
     r=make_renderer(ROOT,master,result["words"],artist,title,clip_seconds,resolution,length)
     r(0,ROOT/"preview.mp4")
@@ -425,24 +566,44 @@ def make_renderer(ROOT,master,words,artist,title,clip_seconds,resolution,length)
 def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
     try:
         with worker_lock:
-            r=prepare(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution)
-            update(j,status="preview",message=f"Первый ролик готов · {clip_seconds} секунд. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию перед пакетным рендером.",render=r,done=1)
-    except Exception as e:update(j,status="error",message=str(e))
+            cfg=get_json(j,"config.json")
+            root=restore_local(j,cfg)
+            if exists(j,"alignment-result.json"):
+                fetch_obj(j,"alignment-result.json",root/"alignment-result.json")
+                result=json.loads((root/"alignment-result.json").read_text(encoding="utf8"))
+                update(j,alignment_report=result["report"],message="Использую сохранённые таймкоды")
+                r=make_renderer(root,root/"master.audio",result["words"],artist,title,clip_seconds,resolution,duration(root/"master.audio"))
+                if not exists(j,"preview.mp4"):r(0,root/"preview.mp4")
+            else:
+                r=prepare(j,root/"master.audio",root/"vocal.audio" if cfg.get("vocal") else None,text,artist,title,language,model_name,clip_seconds,resolution)
+            if not exists(j,"preview.mp4"):upload_obj(j,"preview.mp4",root/"preview.mp4","video/mp4")
+            update(j,status="preview",message=f"Первый ролик сохранён · {clip_seconds} секунд. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию.",done=0)
+            shutil.rmtree(root,ignore_errors=True)
+    except Exception as e:
+        update(j,status="error",message=str(e))
 def batch(j):
     try:
         with worker_lock:
-            ROOT=BASE/j
-            r=jobs[j]["render"]
-            out=ROOT/"videos";out.mkdir(exist_ok=True)
+            cfg=get_json(j,"config.json")
+            root=restore_local(j,cfg)
+            result=get_json(j,"alignment-result.json")
+            r=make_renderer(root,root/"master.audio",result["words"],cfg["artist"],cfg["title"],cfg["seconds"],1080,duration(root/"master.audio"))
+            existing=set(keys(obj(j,"videos/")))
             for i in range(100):
-                file=out/f"clip_{i+1:03}.mp4"
-                if not file.exists():r(i,file)
-                update(j,done=i+1,message=f"Рендеринг: {i+1}/100")
-            update(j,message="Упаковка архива")
-            with zipfile.ZipFile(ROOT/"clips.zip","w",compression=zipfile.ZIP_STORED) as z:
-                for f in sorted(out.glob("*.mp4")):z.write(f,f.name)
-            update(j,status="complete",message="100 роликов готовы. "+jobs[j].get("alignment_report",""),done=100)
-    except Exception as e:update(j,status="error",message=str(e))
+                name=f"videos/clip_{i+1:03}.mp4"
+                if obj(j,name) not in existing:
+                    file=root/"clip.mp4"
+                    update(j,message=f"Рендеринг {i+1}/100")
+                    r(i,file)
+                    upload_obj(j,name,file,"video/mp4")
+                    file.unlink(missing_ok=True)
+                update(j,done=i+1,message=f"Сохранено в хранилище: {i+1}/100")
+            update(j,message="Собираю ZIP в постоянном хранилище")
+            if not exists(j,"clips.zip"):archive_remote(j,100)
+            update(j,status="complete",message="100 роликов сохранены. Архив доступен повторно.",done=100)
+            shutil.rmtree(root,ignore_errors=True)
+    except Exception as e:
+        update(j,status="error",message=str(e))
 async def save(upload,path,limit):
     n=0
     with path.open("wb") as f:
@@ -453,12 +614,13 @@ async def save(upload,path,limit):
     if not n:raise HTTPException(400,"Пустой файл")
 @app.post("/api/jobs")
 async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),background:UploadFile|None=File(None),lyrics:str=Form(...),artist:str=Form("IgoRacks"),title:str=Form(""),language:str=Form("ru"),model:str=Form("base"),seconds:int=Form(15)):
+    require_storage()
     if not lyrics.strip() or len(lyrics)>30000:raise HTTPException(400,"Добавь авторский текст")
     if len(artist)>80 or len(title)>100 or language not in ("ru","en") or model not in ("base","small") or seconds not in (15,30):raise HTTPException(400,"Некорректные настройки")
     with lock:
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
         j=secrets.token_hex(16)
-        jobs[j]={"status":"working","message":"Загрузка файлов","done":0}
+        jobs[j]={"status":"working","message":"Загрузка файлов","done":0,"title":title or "Без названия","artist":artist,"created":time.time(),"seconds":seconds,"kind":"clips"}
     root=BASE/j;root.mkdir();(root/"backgrounds").mkdir()
     try:
         m=root/"master.audio";await save(master,m,100*1024**2)
@@ -466,11 +628,21 @@ async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),ba
         if vocal and vocal.filename:
             v=root/"vocal.audio";await save(vocal,v,100*1024**2)
         if background and background.filename:await save(background,root/"backgrounds"/"background.mp4",250*1024**2)
+        cfg=dict(artist=artist,title=title,lyrics=lyrics,language=language,model=model,seconds=seconds,vocal=bool(v),background=bool(background and background.filename))
+        upload_obj(j,"master.audio",m)
+        if v:upload_obj(j,"vocal.audio",v)
+        if cfg["background"]:upload_obj(j,"background.mp4",root/"backgrounds"/"background.mp4","video/mp4")
+        put_json(j,"config.json",cfg)
+        save_state(j)
     except Exception:
         with lock:jobs.pop(j,None)
         shutil.rmtree(root,ignore_errors=True);raise
     threading.Thread(target=first,args=(j,m,v,lyrics,artist,title,language,model,seconds,1080),daemon=True).start()
     return {"id":j}
+@app.get("/api/jobs")
+def history():
+    require_storage()
+    with lock:return [{"id":j,**{k:v for k,v in x.items() if k!="render"}} for j,x in sorted(jobs.items(),key=lambda p:p[1].get("created",0),reverse=True)]
 @app.get("/api/jobs/{j}")
 def status(j:str):
     with lock:
@@ -478,20 +650,29 @@ def status(j:str):
         return {k:v for k,v in jobs[j].items() if k!="render"}
 @app.post("/api/jobs/{j}/batch")
 def start_batch(j:str):
+    require_storage()
     with lock:
-        if j not in jobs:raise HTTPException(404)
-        if jobs[j]["status"]!="preview":raise HTTPException(409,"Сначала нужен предпросмотр")
+        if j not in jobs or j.startswith("cap-"):raise HTTPException(404)
+        if jobs[j]["status"] not in ("preview","error"):raise HTTPException(409,"Сначала нужен предпросмотр")
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
-        jobs[j].update(status="batch",done=0,message="Начинаю пакет")
+        jobs[j].update(status="batch",message="Начинаю или возобновляю пакет")
+    save_state(j)
     threading.Thread(target=batch,args=(j,),daemon=True).start()
     return {"ok":True}
+@app.get("/api/jobs/{j}/files")
+def files_list(j:str):
+    require_storage()
+    if j not in jobs or j.startswith("cap-"):raise HTTPException(404)
+    return [k.rsplit("/",1)[1] for k in keys(obj(j,"videos/")) if re.fullmatch(r"clip_\d{3}\.mp4",k.rsplit("/",1)[1])]
 @app.get("/api/jobs/{j}/file/{kind}")
 def download(j:str,kind:str):
-    if j not in jobs or kind not in ("preview","clips","sync"):raise HTTPException(404)
-    f=BASE/j/{"preview":"preview.mp4","clips":"clips.zip","sync":"sync.json"}[kind]
-    if not f.is_file() or kind=="clips" and jobs[j]["status"]!="complete":raise HTTPException(404)
-    return FileResponse(f,media_type={"preview":"video/mp4","clips":"application/zip","sync":"application/json"}[kind],filename=None if kind=="preview" else f.name)
-
+    require_storage()
+    if j not in jobs or j.startswith("cap-"):raise HTTPException(404)
+    mapping={"preview":"preview.mp4","clips":"clips.zip","sync":"sync.json"}
+    name=mapping.get(kind)
+    if re.fullmatch(r"clip_\d{3}\.mp4",kind):name="videos/"+kind
+    if not name or not exists(j,name):raise HTTPException(404)
+    return RedirectResponse(signed(j,name,None if kind=="preview" else name.rsplit("/",1)[1]),status_code=302,headers={"Cache-Control":"no-store"})
 video_selftest()
 
 def render_smoke():
@@ -526,7 +707,7 @@ CAPTION_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><me
 const e=id=>document.getElementById(id);let timer=null,job=null;
 async function req(url,opts){let r=await fetch(url,opts);let s=await r.text(),x;try{x=JSON.parse(s)}catch{throw Error('HTTP '+r.status+': '+s.slice(0,240))}if(!r.ok)throw Error(typeof x.detail==='string'?x.detail:JSON.stringify(x.detail||x));return x}
 function fail(err){clearTimeout(timer);e('status').textContent='Ошибка: '+err.message;e('go').disabled=false}
-async function poll(){try{let x=await req('/api/captions/'+job);e('status').textContent=x.message;if(x.status==='caption_ready'){const u='/api/captions/'+job+'/video';e('preview').src=u;e('preview').hidden=false;e('download').href=u+'?download=1';e('download').hidden=false;e('srt').href='/api/captions/'+job+'/srt';e('srt').hidden=false;e('go').disabled=false;sessionStorage.removeItem('captionJob');return}if(x.status==='error'){e('go').disabled=false;sessionStorage.removeItem('captionJob');return}timer=setTimeout(poll,2000)}catch(err){fail(err)}}
+async function poll(){try{let x=await req('/api/captions/'+job);e('status').textContent=x.message;if(x.status==='caption_ready'){const u='/api/captions/'+job+'/video';e('preview').src=u;e('preview').hidden=false;e('download').href=u+'?download=1';e('download').hidden=false;e('srt').href='/api/captions/'+job+'/srt';e('srt').hidden=false;e('go').disabled=false;return}if(x.status==='error'){e('go').disabled=false;sessionStorage.removeItem('captionJob');return}timer=setTimeout(poll,2000)}catch(err){fail(err)}}
 e('form').onsubmit=async ev=>{ev.preventDefault();clearTimeout(timer);e('go').disabled=true;e('result').hidden=false;e('preview').removeAttribute('src');for(const k of ['preview','download','srt'])e(k).hidden=true;e('status').textContent='Загрузка видео…';try{job=(await req('/api/captions',{method:'POST',body:new FormData(ev.target)})).id;sessionStorage.setItem('captionJob',job);poll()}catch(err){fail(err)}};
 try{job=sessionStorage.getItem('captionJob');if(job){e('result').hidden=false;e('go').disabled=true;poll()}}catch{}
 </script></body></html>"""
@@ -643,13 +824,17 @@ def cap_process(j,root,cfg):
             n=len(json.loads((root/"words.json").read_text(encoding="utf8")))
             for name in ("input.video","speech.wav"):
                 (root/name).unlink(missing_ok=True)
-            update(j,status="caption_ready",message=f"Готово · {n} слов. Проверь видео и скачай MP4.",done=1,finished=time.time())
+            upload_obj(j,"output.mp4",root/"output.mp4","video/mp4")
+            upload_obj(j,"captions.srt",root/"captions.srt","application/x-subrip")
+            update(j,status="caption_ready",message=f"Готово · {n} слов. Видео сохранено в хранилище.",done=1,finished=time.time())
+            shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
         update(j,status="error",message=str(e),finished=time.time())
         for name in ("input.video","speech.wav","partial.mp4"):
             (root/name).unlink(missing_ok=True)
 
 def cap_cleanup():
+    return  # No automatic deletion of durable results.
     now=time.time()
     with lock:
         for p in BASE.glob("cap-*"):
@@ -662,11 +847,11 @@ def cap_cleanup():
 async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("base"),style:str=Form("karaoke"),accent:str=Form("lime"),size:int=Form(64),position:str=Form("lower")):
     if language not in ("auto","ru","en","th","uk") or model not in ("base","small") or style not in ("karaoke","word","plain") or accent not in ("lime","yellow","white") or size not in (52,64,80) or position not in ("lower","center","upper"):
         raise HTTPException(400,"Некорректные настройки")
-    cap_cleanup()
+    require_storage()
     with lock:
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Сервер уже обрабатывает видео или рэп. Дождись окончания задачи.")
         j="cap-"+secrets.token_hex(16)
-        jobs[j]=dict(status="working",message="Загрузка файла",done=0)
+        jobs[j]=dict(status="working",message="Загрузка файла",done=0,kind="captions",title=video.filename or "Видео",created=time.time())
     root=BASE/j
     try:
         root.mkdir()
@@ -676,6 +861,9 @@ async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:
         shutil.rmtree(root,ignore_errors=True)
         raise
     cfg=dict(language=language,model=model,style=style,accent=accent,size=size,position=position)
+    upload_obj(j,"input.video",root/"input.video")
+    put_json(j,"config.json",cfg)
+    save_state(j)
     threading.Thread(target=cap_process,args=(j,root,cfg),daemon=True).start()
     return {"id":j}
 
@@ -689,9 +877,10 @@ def cap_status(j:str):
 def cap_download(j:str,kind:str,download:bool=False):
     with lock:
         if not j.startswith("cap-") or jobs.get(j,{}).get("status")!="caption_ready" or kind not in ("video","srt"):raise HTTPException(404)
-    path=BASE/j/("output.mp4" if kind=="video" else "captions.srt")
-    if not path.is_file():raise HTTPException(404)
-    return FileResponse(path,media_type="video/mp4" if kind=="video" else "application/x-subrip",filename=("racks-captions.mp4" if download else None) if kind=="video" else "racks-captions.srt")
+    name="output.mp4" if kind=="video" else "captions.srt"
+    require_storage()
+    if not exists(j,name):raise HTTPException(404)
+    return RedirectResponse(signed(j,name,("racks-captions.mp4" if download else None) if kind=="video" else "racks-captions.srt"),status_code=302,headers={"Cache-Control":"no-store"})
 
 def cap_smoke():
     with tempfile.TemporaryDirectory() as d:
