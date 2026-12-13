@@ -17,6 +17,7 @@ from fastapi.responses import RedirectResponse
 S3=None
 BUCKET=os.getenv("RACKS_S3_BUCKET","")
 STORAGE_OK=False
+RESTORING=True
 STORAGE_ERROR="Хранилище ещё не проверено"
 STORE_LOCK=threading.RLock()
 def s3():
@@ -62,7 +63,7 @@ def save_state(j):
         with lock:state={k:v for k,v in jobs[j].items() if k!="render"}
         put_json(j,"state.json",state)
 def require_storage():
-    if not STORAGE_OK:raise HTTPException(503,"Постоянное хранилище недоступно. Генерация остановлена для защиты файлов.")
+    if not STORAGE_OK or RESTORING:raise HTTPException(503,"Постоянное хранилище ещё не готово. Генерация остановлена для защиты файлов.")
 def verify_storage():
     global STORAGE_OK,STORAGE_ERROR
     try:
@@ -72,6 +73,19 @@ def verify_storage():
         try:assert body.read()==b"racks-storage-v1"
         finally:body.close()
         s3().delete_object(Bucket=BUCKET,Key=key)
+        import io, urllib.request
+        test="health-"+secrets.token_hex(8)
+        name="videos/clip_001.mp4"
+        try:
+            s3().put_object(Bucket=BUCKET,Key=obj(test,name),Body=b"racks-zip-test")
+            archive_remote(test,1)
+            with urllib.request.urlopen(signed(test,"clips.zip","clips.zip"),timeout=30) as response:
+                data=response.read()
+            with zipfile.ZipFile(io.BytesIO(data)) as z:assert z.read("clip_001.mp4")==b"racks-zip-test"
+            print("DURABLE ZIP VERIFIED: multipart archive and signed download",flush=True)
+        finally:
+            for name in ("videos/clip_001.mp4","clips.zip"):
+                s3().delete_object(Bucket=BUCKET,Key=obj(test,name))
         STORAGE_OK=True;STORAGE_ERROR=""
         print("DURABLE STORAGE VERIFIED: write/read/delete",flush=True)
     except Exception as e:
@@ -121,7 +135,9 @@ def restore_local(j,cfg):
     if cfg.get("background"):fetch_obj(j,"background.mp4",root/"backgrounds"/"background.mp4")
     return root
 def recover_jobs():
-    if not verify_storage():return
+    global STORAGE_OK,RESTORING
+    if not verify_storage():
+        RESTORING=False;return
     active=[]
     try:
         for key in keys("jobs/"):
@@ -132,8 +148,8 @@ def recover_jobs():
             if state.get("status") in ("working","batch"):active.append(j)
         print("RESTORED JOBS:",len(jobs),flush=True)
     except Exception as e:
-        global STORAGE_OK
-        STORAGE_OK=False;print("RESTORE FAILED:",type(e).__name__,flush=True);return
+        STORAGE_OK=False;RESTORING=False;print("RESTORE FAILED:",type(e).__name__,flush=True);return
+    RESTORING=False
     for j in active:
         try:
             cfg=get_json(j,"config.json")
@@ -169,7 +185,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.5-vault","storage":STORAGE_OK}
+def health():return {"ok":True,"version":"0.5-vault","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -657,7 +673,11 @@ def start_batch(j:str):
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
         jobs[j].update(status="batch",message="Начинаю или возобновляю пакет")
     save_state(j)
-    threading.Thread(target=batch,args=(j,),daemon=True).start()
+    if not exists(j,"preview.mp4") or not exists(j,"alignment-result.json"):
+        cfg=get_json(j,"config.json")
+        update(j,status="working",message="Возобновляю подготовку")
+        threading.Thread(target=first,args=(j,None,None,cfg["lyrics"],cfg["artist"],cfg["title"],cfg["language"],cfg["model"],cfg["seconds"],1080),daemon=True).start()
+    else:threading.Thread(target=batch,args=(j,),daemon=True).start()
     return {"ok":True}
 @app.get("/api/jobs/{j}/files")
 def files_list(j:str):
@@ -703,7 +723,7 @@ elif __name__=="app" and not os.getenv("RACKS_PASSWORD"):
 # RACKS CAPTIONS — independent speech-to-video workflow, shared authenticated host.
 CAPTION_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RACKS CAPTIONS</title><style>
 *{box-sizing:border-box}body{background:#101110;color:#f6f6f4;font:15px system-ui;margin:0}main{max-width:650px;margin:auto;padding:22px}small,p{color:#a7aaa5}h1{font-size:clamp(36px,9vw,65px);line-height:.95;letter-spacing:-.065em;margin:24px 0;color:#d7ff77}section,form{background:#191b19;border:1px solid #363936;border-radius:14px;padding:18px;margin:18px 0}label{display:block;margin:12px 0}input,select{display:block;width:100%;background:#111311;color:#fff;border:1px solid #484b46;border-radius:8px;padding:11px;margin-top:6px;font:inherit}button,a.btn{display:block;width:100%;padding:14px;background:#d7ff77;color:#101110;border:0;border-radius:8px;text-decoration:none;font:700 16px system-ui;text-align:center;cursor:pointer;margin:12px 0}button:disabled{opacity:.45;cursor:default}video{display:block;width:100%;max-height:65vh;background:#000;border-radius:8px}a{color:#d7ff77}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}details{margin:15px 0}summary{cursor:pointer;color:#d7ff77}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}[hidden]{display:none!important}
-</style></head><body><main><small>IGORACKS / CLOUD STUDIO</small><h1>RACKS<br>CAPTIONS.</h1><p>Загрузи видео. AI распознает голос, расставит субтитры по словам и вернет готовый MP4.</p><form id="form"><label>Вертикальное видео (MP4 / MOV)<input type="file" name="video" accept="video/*,.mov,.mp4" required></label><label>Язык речи<select name="language"><option value="auto">Авто</option><option value="ru">Русский</option><option value="en">English</option><option value="th">ไทย</option><option value="uk">Українська</option></select></label><details><summary>Оформление и точность</summary><div class="grid"><label>Стиль<select name="style"><option value="karaoke">Подсветка слов</option><option value="word">Одно слово</option><option value="plain">Фраза</option></select></label><label>Цвет<select name="accent"><option value="lime">Лайм</option><option value="yellow">Желтый</option><option value="white">Белый</option></select></label><label>Размер<select name="size"><option value="64">Средний</option><option value="52">Маленький</option><option value="80">Крупный</option></select></label><label>Позиция<select name="position"><option value="lower">Ниже центра</option><option value="center">По центру</option><option value="upper">Выше центра</option></select></label></div><label>Модель<select name="model"><option value="base">Base — быстрее</option><option value="small">Small — точнее, больше памяти</option></select></label></details><small>До 250 МБ и 5 минут. Разрешение и частота кадров сохраняются, если это позволяет формат. Файлы временные.</small><button id="go">Создать видео с субтитрами</button></form><section id="result" hidden><pre id="status" role="status"></pre><video id="preview" controls playsinline hidden></video><a id="download" class="btn" hidden>Скачать MP4</a><a id="srt" hidden>Скачать SRT</a></section><p><a href="/">← RACKSCLIPS / Рэп-видео</a></p></main><script>
+</style></head><body><main><small>IGORACKS / CLOUD STUDIO</small><h1>RACKS<br>CAPTIONS.</h1><p>Загрузи видео. AI распознает голос, расставит субтитры по словам и вернет готовый MP4.</p><form id="form"><label>Вертикальное видео (MP4 / MOV)<input type="file" name="video" accept="video/*,.mov,.mp4" required></label><label>Язык речи<select name="language"><option value="auto">Авто</option><option value="ru">Русский</option><option value="en">English</option><option value="th">ไทย</option><option value="uk">Українська</option></select></label><details><summary>Оформление и точность</summary><div class="grid"><label>Стиль<select name="style"><option value="karaoke">Подсветка слов</option><option value="word">Одно слово</option><option value="plain">Фраза</option></select></label><label>Цвет<select name="accent"><option value="lime">Лайм</option><option value="yellow">Желтый</option><option value="white">Белый</option></select></label><label>Размер<select name="size"><option value="64">Средний</option><option value="52">Маленький</option><option value="80">Крупный</option></select></label><label>Позиция<select name="position"><option value="lower">Ниже центра</option><option value="center">По центру</option><option value="upper">Выше центра</option></select></label></div><label>Модель<select name="model"><option value="base">Base — быстрее</option><option value="small">Small — точнее, больше памяти</option></select></label></details><small>До 250 МБ и 5 минут. Разрешение и частота кадров сохраняются, если это позволяет формат. Готовые MP4 и SRT сохраняются в постоянном хранилище.</small><button id="go">Создать видео с субтитрами</button></form><section id="result" hidden><pre id="status" role="status"></pre><video id="preview" controls playsinline hidden></video><a id="download" class="btn" hidden>Скачать MP4</a><a id="srt" hidden>Скачать SRT</a></section><p><a href="/">← RACKSCLIPS / История всех проектов</a></p></main><script>
 const e=id=>document.getElementById(id);let timer=null,job=null;
 async function req(url,opts){let r=await fetch(url,opts);let s=await r.text(),x;try{x=JSON.parse(s)}catch{throw Error('HTTP '+r.status+': '+s.slice(0,240))}if(!r.ok)throw Error(typeof x.detail==='string'?x.detail:JSON.stringify(x.detail||x));return x}
 function fail(err){clearTimeout(timer);e('status').textContent='Ошибка: '+err.message;e('go').disabled=false}
@@ -772,7 +792,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     (root/"captions.srt").write_text("\n\n".join(subs)+"\n",encoding="utf8")
 
 def cap_render(root):
-    cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","1","-i",root/"input.video","-map","0:v:0","-map","0:a:0","-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1,ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","2","-preset","veryfast","-crf","18","-fps_mode","passthrough","-c:a","aac","-b:a","192k","-movflags","+faststart",root/"partial.mp4"],cwd=root)
+    cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","1","-i",root/"input.video","-map","0:v:0","-map","0:a:0","-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1,ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","1","-preset","veryfast","-crf","18","-fps_mode","passthrough","-c:a","aac","-b:a","192k","-movflags","+faststart",root/"partial.mp4"],cwd=root)
     (root/"partial.mp4").replace(root/"output.mp4")
 
 def cap_child(root):
@@ -861,9 +881,14 @@ async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:
         shutil.rmtree(root,ignore_errors=True)
         raise
     cfg=dict(language=language,model=model,style=style,accent=accent,size=size,position=position)
-    upload_obj(j,"input.video",root/"input.video")
-    put_json(j,"config.json",cfg)
-    save_state(j)
+    try:
+        upload_obj(j,"input.video",root/"input.video")
+        put_json(j,"config.json",cfg)
+        save_state(j)
+    except Exception:
+        with lock:jobs.pop(j,None)
+        shutil.rmtree(root,ignore_errors=True)
+        raise
     threading.Thread(target=cap_process,args=(j,root,cfg),daemon=True).start()
     return {"id":j}
 
