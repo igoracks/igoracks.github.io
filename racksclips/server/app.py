@@ -13,7 +13,7 @@ models={}
 worker_lock=threading.Lock()
 def get_model(name):
     import torch, stable_whisper
-    torch.set_num_threads(max(1,min(4,os.cpu_count() or 2)))
+    torch.set_num_threads(2)
     if name not in models:
         models.clear()
         models[name]=stable_whisper.load_model(name,device="cpu")
@@ -31,7 +31,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.4-popart"}
+def health():return {"ok":True,"version":"0.4.1-memory"}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -272,13 +272,7 @@ def video_selftest():
     assert any("0:00:27.00,0:00:30.00" in x for x in events)
 
 
-def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
-    ROOT=BASE/job_id
-    length=duration(master)
-    if not 5<=length<=600:raise ValueError("Песня должна длиться от 5 секунд до 10 минут")
-    if length+.001<clip_seconds:raise ValueError(f"Песня короче выбранных {clip_seconds} секунд.")
-    if vocal and abs(duration(vocal)-length)>0.2:raise ValueError("Вокал и мастер должны иметь одинаковое начало и длительность")
-    update(job_id,message="AI сопоставляет твой текст с аудио. Это самая тяжёлая операция.")
+def align_job(ROOT,master,vocal,text,language,model_name,length,notify):
     section=re.compile(r"^\s*\[?\s*(intro|outro|verse|chorus|hook|bridge|куплет|припев|интро|аутро)(?:\s+\d+)?\s*\]?\s*:?\s*$",re.I)
     lines=[x.strip() for x in text.splitlines() if x.strip() and not section.fullmatch(x)]
     clean="\n".join(lines)
@@ -290,18 +284,18 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     if not src:raise ValueError("Нет слов")
     audio=vocal or master
     m=get_model(model_name)
-    update(job_id,message="AI анализирует вокал и ищет опорные слова")
+    notify("AI анализирует вокал и ищет опорные слова")
     # First get acoustic anchors without imposing the entire lyrics on the audio.
     transcript=m.transcribe(str(audio),language=language,word_timestamps=True,regroup=False,condition_on_previous_text=False,verbose=False)
     raw=timed_tokens(transcript,length)
     initial=match_tokens(src,raw,forced=False)
-    update(job_id,message=f"Найдено опорных слов: {len(initial)}/{len(src)}. Уточняю синхронизацию")
-    matched,anchors=recover_timing(src,raw,m,audio,length,language,ROOT,lambda msg:update(job_id,message=msg))
+    notify(f"Найдено опорных слов: {len(initial)}/{len(src)}. Уточняю синхронизацию")
+    matched,anchors=recover_timing(src,raw,m,audio,length,language,ROOT,notify)
     words=build_word_records(src,matched,length)
     # If acoustic anchors are too sparse, try a full forced pass, but accept it
     # only if it covers nearly the entire original, with valid timestamps.
     if len(words)<len(src)*.85:
-        update(job_id,message="Дополнительная попытка прямого выравнивания")
+        notify("Дополнительная попытка прямого выравнивания")
         forced=m.align(str(audio),clean,language=language,original_split=True,remove_instant_words=False,verbose=False)
         fw=build_word_records(src,match_tokens(src,timed_tokens(forced,length),forced=True),length)
         if len(fw)>=len(src)*.95 and len(fw)>len(words):
@@ -313,8 +307,54 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     if missing:report+="На участках без таймкодов субтитры пропущены, музыка и анимация продолжаются. "
     (ROOT/"sync.json").write_text(json.dumps({"words":words,"total":len(src),"estimated":estimated,"missing":missing,"anchors":anchors},ensure_ascii=False,indent=2),encoding="utf8")
     print("ALIGNMENT:",report,flush=True)
-    update(job_id,alignment_report=report)
+    return {"words":words,"report":report}
 
+
+def align_child(root):
+    root=Path(root)
+    def notify(message):
+        (root/"progress.tmp").write_text(message,encoding="utf8")
+        (root/"progress.tmp").replace(root/"progress.txt")
+    try:
+        cfg=json.loads((root/"alignment-input.json").read_text(encoding="utf8"))
+        result=align_job(root,Path(cfg["master"]),Path(cfg["vocal"]) if cfg["vocal"] else None,cfg["text"],cfg["language"],cfg["model_name"],cfg["length"],notify)
+        (root/"alignment-result.json").write_text(json.dumps(result,ensure_ascii=False),encoding="utf8")
+    except Exception as e:
+        (root/"alignment-error.txt").write_text(str(e),encoding="utf8")
+        raise
+
+def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
+    ROOT=BASE/job_id
+    length=duration(master)
+    if not 5<=length<=600:raise ValueError("Песня должна длиться от 5 секунд до 10 минут")
+    if length+.001<clip_seconds:raise ValueError(f"Песня короче выбранных {clip_seconds} секунд.")
+    if vocal and abs(duration(vocal)-length)>0.2:raise ValueError("Вокал и мастер должны иметь одинаковое начало и длительность")
+    update(job_id,message="AI сопоставляет твой текст с аудио. Это самая тяжёлая операция.")
+    import sys
+    config=dict(master=str(master),vocal=str(vocal) if vocal else None,text=text,language=language,model_name=model_name,length=length)
+    (ROOT/"alignment-input.json").write_text(json.dumps(config,ensure_ascii=False),encoding="utf8")
+    env=dict(os.environ,OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",MALLOC_ARENA_MAX="2")
+    proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--align-worker",str(ROOT)],env=env)
+    started=time.monotonic()
+    try:
+        while proc.poll() is None:
+            progress=ROOT/"progress.txt"
+            if progress.exists():update(job_id,message=progress.read_text(encoding="utf8"))
+            if time.monotonic()-started>900:raise RuntimeError("AI превысил лимит времени")
+            time.sleep(.8)
+    finally:
+        if proc.poll() is None:proc.kill();proc.wait()
+    if proc.returncode:
+        err=ROOT/"alignment-error.txt"
+        raise RuntimeError(err.read_text(encoding="utf8") if err.exists() else f"Процесс AI завершился с кодом {proc.returncode}. Возможна нехватка памяти.")
+    result=json.loads((ROOT/"alignment-result.json").read_text(encoding="utf8"))
+    update(job_id,alignment_report=result["report"],message="AI завершён. Память освобождена. Рендер первого ролика.")
+    print("ALIGNMENT WORKER EXITED; rendering without model in memory",flush=True)
+    r=make_renderer(ROOT,master,result["words"],artist,title,clip_seconds,resolution,length)
+    r(0,ROOT/"preview.mp4")
+    return r
+
+def make_renderer(ROOT,master,words,artist,title,clip_seconds,resolution,length):
     import tempfile
     PALETTES=[("#090a0e","#414956","#e2ff79"),("#140607","#77303b","#ff6767"),("#100c05","#806335","#ffcc77"),("#06110b","#315d41","#b7ff99"),("#060c20","#394f80","#b9d6ff"),("#120a1e","#6a4080","#eab9ff"),("#101010","#555555","#ffffff"),("#061415","#306367","#a1ffef"),("#170b04","#80421f","#ffaf65"),("#07121c","#3f657a","#c9f5ff")]
     groups=[]
@@ -376,13 +416,11 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
                 inputs=["-f","lavfi","-i",f"color=c=0x16131F:s={W}x{H}:r=30"]
                 vf="null"
             local=p/"clip.mp4"
-            cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","2",*inputs,"-ss",str(s),"-i",master,"-map","0:v:0","-map","1:a:0","-t",str(d),"-vf",vf+",ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","2","-preset","veryfast","-crf","22","-c:a","aac","-b:a","192k","-movflags","+faststart",local],cwd=p)
+            cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","1",*inputs,"-ss",str(s),"-i",master,"-map","0:v:0","-map","1:a:0","-t",str(d),"-vf",vf+",ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","1","-preset","ultrafast","-crf","21","-x264-params","ref=1:rc-lookahead=0","-c:a","aac","-b:a","192k","-movflags","+faststart",local],cwd=p)
             if abs(duration(local)-clip_seconds)>.10:raise RuntimeError(f"Неверная длительность видео: {duration(local):.3f} вместо {clip_seconds} сек.")
             partial=output.with_suffix(".partial.mp4");shutil.copyfile(local,partial);partial.replace(output)
         return plan
 
-    update(job_id,message="Рендер первого ролика")
-    render(0,ROOT/"preview.mp4")
     return render
 def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
     try:
@@ -455,3 +493,27 @@ def download(j:str,kind:str):
     return FileResponse(f,media_type={"preview":"video/mp4","clips":"application/zip","sync":"application/json"}[kind],filename=None if kind=="preview" else f.name)
 
 video_selftest()
+
+def render_smoke():
+    with tempfile.TemporaryDirectory() as d:
+        root=Path(d);(root/"backgrounds").mkdir()
+        audio=root/"test.wav"
+        cmd(["ffmpeg","-v","error","-y","-f","lavfi","-i","sine=frequency=220:sample_rate=44100","-t","31",audio])
+        words=[dict(start=1.,end=1.7,word="ТЕСТ",line=0,run=0),dict(start=2.,end=2.8,word="RACKS",line=0,run=0)]
+        out=root/"smoke.mp4"
+        make_renderer(root,audio,words,"RACKS","TEST",30,1080,31.)(0,out)
+        result=json.loads(cmd(["ffprobe","-v","error","-show_streams","-of","json",out]))
+        v=next(x for x in result["streams"] if x["codec_type"]=="video")
+        assert v["width"]==1080 and v["height"]==1920 and abs(duration(out)-30)<.1
+        assert any(x["codec_type"]=="audio" for x in result["streams"])
+        frames=[cmd(["ffmpeg","-v","error","-ss",str(t),"-i",out,"-frames:v","1","-an","-threads","1","-f","md5","-"]) for t in (0.2,1.2,4.2)]
+        assert len(set(frames))==3,"Animation frames are identical"
+        print("RENDER SMOKE PASSED: 30s, 1080x1920, audio and changing frames",flush=True)
+
+if __name__=="__main__":
+    import sys
+    if len(sys.argv)>2 and sys.argv[1]=="--align-worker":align_child(sys.argv[2])
+    elif len(sys.argv)>1 and sys.argv[1]=="--render-test":render_smoke()
+elif __name__=="app" and not os.getenv("RACKS_PASSWORD"):
+    # The existing Docker build imports app with no runtime password.
+    render_smoke()
