@@ -42,6 +42,111 @@ def duration(p):
     return float(cmd(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",p]).strip())
 def update(j,**kw):
     with lock: jobs[j].update(kw)
+
+def lyric_norm(x):
+    return "".join(c for c in unicodedata.normalize("NFKC",x).casefold().replace("ё","е") if c.isalnum())
+
+def timed_tokens(result,length):
+    out=[]
+    for s in (result.segments if result is not None else []):
+        for w in (s.words or []):
+            k=lyric_norm(w.word)
+            try:a=max(0.,float(w.start)); b=min(length,float(w.end))
+            except (TypeError,ValueError):continue
+            if k and math.isfinite(a+b) and b-a>=0.025 and b-a<=3.0:
+                out.append((k,a,b))
+    return out
+
+def match_tokens(src,raw,forced=False):
+    from difflib import SequenceMatcher
+    keys=[lyric_norm(w) for _,w in src]
+    other=[w[0] for w in raw]
+    matched={}
+    if forced:
+        # Character equivalence handles differences in tokenization, e.g. Head Hunter.
+        chars=[]; ends=[]
+        for k,a,b in raw:
+            for i in range(len(k)):
+                chars.append(a+(b-a)*i/len(k))
+                ends.append(a+(b-a)*(i+1)/len(k))
+        if "".join(keys)=="".join(other):
+            p=0
+            for i,k in enumerate(keys):
+                q=p+len(k)
+                if q>p:matched[i]=(chars[p],ends[q-1],"forced")
+                p=q
+            return matched
+    for a,b,n in SequenceMatcher(None,keys,other,autojunk=False).get_matching_blocks():
+        for i in range(n):
+            # A lone short word is a weak anchor in a repeated chorus.
+            if not forced and n==1 and (len(keys[a+i])<5 or keys.count(keys[a+i])>1):continue
+            _,start,end=raw[b+i]
+            if not matched or start>=list(matched.values())[-1][1]-.08:
+                matched[a+i]=(start,end,"forced" if forced else "anchor")
+    return matched
+
+def recover_timing(src,raw,model,audio,length,language,work,notify):
+    matched=match_tokens(src,raw,forced=False)
+    anchors=len(matched)
+    if not anchors:return matched,anchors
+    pairs=sorted(matched)
+    # Fill bounded gaps only, never extrapolate a missing verse over the whole song.
+    work=Path(work)
+    attempts=0
+    for left,right in zip([-1]+pairs,pairs+[len(src)]):
+        n=right-left-1
+        if not n:continue
+        a=matched[left][1] if left>=0 else 0.
+        b=matched[right][0] if right<len(src) else length
+        if b-a<max(.06*n,.08) or b-a>min(12.,max(2.5,n*1.0)) or n>24:continue
+        if n<=3 and b-a<=2.5 and left>=0 and right<len(src):
+            weights=[max(2,len(lyric_norm(src[i][1]))) for i in range(left+1,right)]
+            total=sum(weights); t=a
+            for i,w in zip(range(left+1,right),weights):
+                e=t+(b-a)*w/total;matched[i]=(t,e,"estimated");t=e
+            continue
+        if attempts>=24:continue
+        attempts+=1
+        notify("Уточняю таймкоды между опорными словами · "+str(attempts))
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            wav=Path(tmp)/"part.wav"
+            cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",str(a),"-i",audio,"-t",str(b-a),"-vn","-ac","1","-ar","16000",wav])
+            sub=src[left+1:right]
+            guide=" ".join(w for _,w in sub)
+            try:
+                res=model.align(str(wav),guide,language=language,original_split=True,remove_instant_words=False,verbose=False)
+                found=match_tokens(sub,timed_tokens(res,b-a),forced=True)
+            except Exception as e:
+                print("Local alignment failed:",str(e)[:250],flush=True);continue
+            # Only accept a local alignment if most words fit in the known time window.
+            if len(found)<math.ceil(n*.8):continue
+            for i,(s,e,_) in found.items():
+                matched[left+1+i]=(a+s,a+e,"local")
+    return matched,anchors
+
+def build_word_records(src,matched,length):
+    words=[];run=-1;prev=-2;last=-1.
+    for i,(line,w) in enumerate(src):
+        if i not in matched:continue
+        a,b,method=matched[i]
+        a=max(0.,a);b=min(length,b)
+        if a<last-.12 or b-a<.025:continue
+        a=max(a,last) if i==prev+1 else a
+        if b-a<.025:continue
+        if i!=prev+1:run+=1
+        words.append(dict(word=w,line=line,start=a,end=b,run=run,index=i,method=method))
+        last=b;prev=i
+    return words
+
+def alignment_selftest():
+    src=[(0,"Привет"),(0,"HeadHunter’е"),(1,"мир!")]
+    x=match_tokens(src,[("привет",0,.4),("head",.4,.7),("hunterе",.7,1.1),("мир",1.1,1.4)],forced=True)
+    assert len(x)==3 and build_word_records(src,x,2)[1]["word"]=="HeadHunter’е"
+    src=[(0,"слово"),(0,"пропуск"),(0,"здесь"),(1,"ещё")]
+    x=match_tokens(src,[("слово",0,.4),("здесь",1,1.4),("ещё",1.4,1.8)])
+    assert 1 not in x and build_word_records(src,x,2)[-1]["run"]==1
+
+
 def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
     ROOT=BASE/job_id
     length=duration(master)
@@ -51,62 +156,62 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     section=re.compile(r"^\s*\[?\s*(intro|outro|verse|chorus|hook|bridge|куплет|припев|интро|аутро)(?:\s+\d+)?\s*\]?\s*:?\s*$",re.I)
     lines=[x.strip() for x in text.splitlines() if x.strip() and not section.fullmatch(x)]
     clean="\n".join(lines)
-    def norm(x):
-        return "".join(c for c in unicodedata.normalize("NFKC",x).casefold().replace("ё","е") if c.isalnum())
-    src=[(i,w) for i,line in enumerate(lines) for w in line.split() if norm(w)]
-    assert src,"Нет слов"
+    src=[]
+    for i,line in enumerate(lines):
+        for w in line.split():
+            if lyric_norm(w):src.append((i,w))
+            elif src and src[-1][0]==i:src[-1]=(i,src[-1][1]+" "+w)
+    if not src:raise ValueError("Нет слов")
     audio=vocal or master
-    def sha(p):
-        h=hashlib.sha256()
-        with p.open("rb") as f:
-            for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
-        return h.hexdigest()
-    key=hashlib.sha256((sha(audio)+sha(master)+clean+language+model_name).encode()).hexdigest()
-    cache=ROOT/"sync.json"
-    saved=json.loads(cache.read_text()) if cache.exists() else {}
-    if saved.get("key")==key:
-        words=saved["words"]
-        print("Использую сохранённые таймкоды")
-    else:
-        m=get_model(model_name)
-        result=m.align(str(audio),clean,language=language)
-        if result is None: raise RuntimeError("Модель не смогла выровнять текст")
-        raw=[w for s in result.segments for w in (s.words or []) if norm(w.word)]
-        a="".join(norm(w) for _,w in src)
-        b="".join(norm(w.word) for w in raw)
-        if a!=b: raise ValueError("Текст модели не совпал с исходником. Экспорт остановлен, попробуй чистый вокал.")
-        offsets=[]; p=0
-        for w in raw:
-            n=len(norm(w.word)); offsets.append((p,p+n,w)); p+=n
-        words=[]; p=j=0
-        for line,w in src:
-            q=p+len(norm(w))
-            while offsets[j][1]<=p:j+=1
-            k=j
-            while offsets[k][1]<q:k+=1
-            x,y,u=offsets[j]; z,t,v=offsets[k]
-            start=float(u.start)+(float(u.end)-float(u.start))*(p-x)/(y-x)
-            end=float(v.start)+(float(v.end)-float(v.start))*(q-z)/(t-z)
-            words.append(dict(word=w,line=line,start=max(0,start),end=min(length,end)));p=q
-        bad=[w for w in words if w["end"]<=w["start"] or not math.isfinite(w["start"]+w["end"])]
-        if bad: raise ValueError("Неразмеченных слов: "+str(len(bad))+". Попробуй акапеллу или другую модель.")
-        cache.write_text(json.dumps({"key":key,"words":words},ensure_ascii=False,indent=2),encoding="utf8")
+    m=get_model(model_name)
+    update(job_id,message="AI анализирует вокал и ищет опорные слова")
+    # First get acoustic anchors without imposing the entire lyrics on the audio.
+    transcript=m.transcribe(str(audio),language=language,word_timestamps=True,regroup=False,condition_on_previous_text=False,verbose=False)
+    raw=timed_tokens(transcript,length)
+    initial=match_tokens(src,raw,forced=False)
+    update(job_id,message=f"Найдено опорных слов: {len(initial)}/{len(src)}. Уточняю синхронизацию")
+    matched,anchors=recover_timing(src,raw,m,audio,length,language,ROOT,lambda msg:update(job_id,message=msg))
+    words=build_word_records(src,matched,length)
+    # If acoustic anchors are too sparse, try a full forced pass, but accept it
+    # only if it covers nearly the entire original, with valid timestamps.
+    if len(words)<len(src)*.85:
+        update(job_id,message="Дополнительная попытка прямого выравнивания")
+        forced=m.align(str(audio),clean,language=language,original_split=True,remove_instant_words=False,verbose=False)
+        fw=build_word_records(src,match_tokens(src,timed_tokens(forced,length),forced=True),length)
+        if len(fw)>=len(src)*.95 and len(fw)>len(words):
+            words=fw
+    if not words:raise ValueError("Не удалось получить надёжные таймкоды. Попробуй более точную AI-модель small.")
+    estimated=sum(w["method"]=="estimated" for w in words)
+    missing=len(src)-len(words)
+    report=f"Размечено {len(words)}/{len(src)} слов. Приблизительных: {estimated}. Без таймкодов: {missing}. "
+    if missing:report+="Неразмеченные участки исключены из клипов. "
+    (ROOT/"sync.json").write_text(json.dumps({"words":words,"total":len(src),"estimated":estimated,"missing":missing,"anchors":anchors},ensure_ascii=False,indent=2),encoding="utf8")
+    print("ALIGNMENT:",report,flush=True)
+    update(job_id,alignment_report=report)
 
     import tempfile
     PALETTES=[("#090a0e","#414956","#e2ff79"),("#140607","#77303b","#ff6767"),("#100c05","#806335","#ffcc77"),("#06110b","#315d41","#b7ff99"),("#060c20","#394f80","#b9d6ff"),("#120a1e","#6a4080","#eab9ff"),("#101010","#555555","#ffffff"),("#061415","#306367","#a1ffef"),("#170b04","#80421f","#ffaf65"),("#07121c","#3f657a","#c9f5ff")]
     groups=[]
     for w in words:
-        if not groups or groups[-1][-1]["line"]!=w["line"] or len(groups[-1])>=4 or len(" ".join(x["word"] for x in groups[-1])+w["word"])>28:groups.append([])
+        if not groups or groups[-1][-1]["run"]!=w["run"] or groups[-1][-1]["line"]!=w["line"] or len(groups[-1])>=4 or len(" ".join(x["word"] for x in groups[-1])+w["word"])>28:groups.append([])
         groups[-1].append(w)
-    starts=sorted(set(round(max(0,g[0]["start"]-.12),3) for g in groups if length-g[0]["start"]>=min(5,clip_seconds/2)))
-    if not starts:starts=[0]
+    run_ends={}
+    for w in words:run_ends[w["run"]]=min(length,w["end"]+.10)
+    candidates=[]
+    for g in groups:
+        run=g[0]["run"];s=max(0,g[0]["start"]-.08);e=run_ends[run]
+        if e-s>=5:candidates.append((s,e,run))
+    if not candidates:raise ValueError(report+"Нет непрерывного размеченного фрагмента от 5 секунд. Попробуй small или чистый вокал.")
+    long=[x for x in candidates if x[1]-x[0]>=clip_seconds-2]
+    starts=long or candidates
     random.Random(917).shuffle(starts)
     backgrounds=sorted(p for p in (ROOT/"backgrounds").iterdir() if p.suffix.lower() in (".mp4",".mov",".mkv",".webm"))
     def clip_plan(i):
-        s=starts[i%len(starts)]; target=min(length,s+clip_seconds+[-2,0,2,1,-1][i%5])
-        ends=[g[-1]["end"]+.1 for g in groups if s+min(5,clip_seconds/2)<=g[-1]["end"]+.1<=min(length,target+1.5)]
+        s,limit,run=starts[i%len(starts)]
+        target=min(limit,s+clip_seconds+[-2,0,2,1,-1][i%5])
+        ends=[min(limit,g[-1]["end"]+.1) for g in groups if g[0]["run"]==run and s+5<=g[-1]["end"]+.1<=min(limit,target+1.5)]
         e=min(ends,key=lambda a:abs(a-target)) if ends else target
-        return dict(start=s,end=e,theme=i%10,mode=["karaoke","word","line"][i%3])
+        return dict(start=s,end=e,theme=i%10,mode=["karaoke","word","line"][i%3],run=run)
     def ts(t):
         n=max(0,round(t*100)); h,n=divmod(n,360000); m,n=divmod(n,6000); s,c=divmod(n,100)
         return f"{h}:{m:02}:{s:02}.{c:02}"
@@ -136,6 +241,7 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
                 if round(b*100)>round(a*100):events.append(f"Dialogue: 0,{ts(a)},{ts(b)},{style},,0,0,0,,{t}")
             pos=r"{\pos(510,"+str([860,960,1080][i%3])+")}"
             for g in groups:
+                if g[0]["run"]!=plan["run"]:continue
                 g=[w for w in g if w["end"]>s and w["start"]<e]
                 if not g:continue
                 if plan["mode"]=="line":
@@ -147,7 +253,7 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
                         add(w["start"],w["end"],t)
             add(s,e,r"{\pos(510,220)}"+safe(artist),"Brand")
             add(s,e,r"{\pos(510,1460)}"+safe(title),"Brand")
-            ass.write_text(header+"\n".join(events)+"\n",encoding="utf8")
+            ass.write_text("\n".join(line.lstrip() for line in header.splitlines())+"\n"+"\n".join(events)+"\n",encoding="utf8")
             W=resolution;H=round(W*16/9/2)*2
             if backgrounds:
                 inputs=["-stream_loop","-1","-i",backgrounds[i%len(backgrounds)]]
@@ -180,7 +286,7 @@ def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,reso
     try:
         with worker_lock:
             r=prepare(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution)
-            update(j,status="preview",message="Первый ролик готов. Проверь синхронизацию.",render=r,done=1)
+            update(j,status="preview",message="Первый ролик готов. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию перед пакетным рендером.",render=r,done=1)
     except Exception as e:update(j,status="error",message=str(e))
 def batch(j):
     try:
@@ -195,7 +301,7 @@ def batch(j):
             update(j,message="Упаковка архива")
             with zipfile.ZipFile(ROOT/"clips.zip","w",compression=zipfile.ZIP_STORED) as z:
                 for f in sorted(out.glob("*.mp4")):z.write(f,f.name)
-            update(j,status="complete",message="100 роликов готовы",done=100)
+            update(j,status="complete",message="100 роликов готовы. "+jobs[j].get("alignment_report",""),done=100)
     except Exception as e:update(j,status="error",message=str(e))
 async def save(upload,path,limit):
     n=0
