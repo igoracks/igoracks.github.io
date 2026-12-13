@@ -42,12 +42,12 @@ def duration(p):
     return float(cmd(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",p]).strip())
 def update(j,**kw):
     with lock: jobs[j].update(kw)
-def prepare(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
-    ROOT=BASE/j
+def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
+    ROOT=BASE/job_id
     length=duration(master)
     if not 5<=length<=600:raise ValueError("Песня должна длиться от 5 секунд до 10 минут")
     if vocal and abs(duration(vocal)-length)>0.2:raise ValueError("Вокал и мастер должны иметь одинаковое начало и длительность")
-    update(j,message="AI сопоставляет твой текст с аудио. Это самая тяжёлая операция.")
+    update(job_id,message="AI сопоставляет твой текст с аудио. Это самая тяжёлая операция.")
     section=re.compile(r"^\s*\[?\s*(intro|outro|verse|chorus|hook|bridge|куплет|припев|интро|аутро)(?:\s+\d+)?\s*\]?\s*:?\s*$",re.I)
     lines=[x.strip() for x in text.splitlines() if x.strip() and not section.fullmatch(x)]
     clean="\n".join(lines)
@@ -173,7 +173,7 @@ def prepare(j,master,vocal,text,artist,title,language,model_name,clip_seconds,re
             partial=output.with_suffix(".partial.mp4");shutil.copyfile(local,partial);partial.replace(output)
         return plan
 
-    update(j,message="Рендер первого ролика")
+    update(job_id,message="Рендер первого ролика")
     render(0,ROOT/"preview.mp4")
     return render
 def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
