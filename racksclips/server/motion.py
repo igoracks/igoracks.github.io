@@ -47,124 +47,141 @@ class Audio:
         w=self.x[p:p+512]
         if len(w)<512:w=np.pad(w,(0,512-len(w)))
         return float(self.kick[i]),float(self.low[i]),float(self.mid[i]),float(self.high[i]),self.spec[i],w[::4]
+# Cinematic lighting and continuous fields, rather than flat UI graphics.
+from PIL import ImageFilter
+from functools import lru_cache
+STYLES=("SUBWOOFER","SPECTRUM","LIQUID","VORTEX","SMOKE","WAVEFORM","SIGNAL","PRISM","CHROME","AFTERGLOW")
+COLORS=[("#08060e","#b36dff","#f6d4ff"),("#050d13","#15f0ca","#4c85ff"),("#0e0513","#ff408f","#f6b640"),("#0a0616","#a17aff","#38bdf8"),("#09090b","#e4e2db","#9c9d9f"),("#040c12","#32e8ff","#6b63ff"),("#0d0509","#ff285b","#54b3ff"),("#0a0612","#df63ff","#32eaf0"),("#080b11","#b7daef","#ffe9c9"),("#0b0807","#ff8b38","#ffe1ad")]
 def palette(style,seed):
     base,a,b=map(rgb,COLORS[style])
-    r=random.Random(10007+seed)
-    # Variations are in palettes and geometry, not just palette swaps.
     if seed>=10 and style not in (4,8):
-        hue=r.random()
         import colorsys
-        a=tuple(int(255*x) for x in colorsys.hsv_to_rgb(hue,.73,.99))
-        b=tuple(int(255*x) for x in colorsys.hsv_to_rgb((hue+.38)%1,.50,.97))
+        rng=random.Random(seed+718);h,s,v=colorsys.rgb_to_hsv(*(x/255 for x in a))
+        a=tuple(int(255*x) for x in colorsys.hsv_to_rgb((h+rng.uniform(-.12,.12))%1,s,v))
     return base,a,b
-GX,GY=np.meshgrid(np.linspace(-1,1,135),np.linspace(-1.78,1.78,240))
+GX,GY=np.meshgrid(np.linspace(-1,1,216,dtype=np.float32),np.linspace(-16/9,16/9,384,dtype=np.float32))
+RAD=np.sqrt(GX*GX+GY*GY);ANG=np.arctan2(GY,GX)
+VIGN=np.clip(1-RAD*.24,.3,1)
+@lru_cache(maxsize=12)
+def particles(seed):
+    rng=np.random.default_rng(seed+193)
+    return rng.uniform(-1,1,(100,4)).astype(np.float32)
+@lru_cache(maxsize=12)
+def texture(seed):
+    rng=np.random.default_rng(seed+921)
+    n=rng.random((96,54),dtype=np.float32)
+    return np.asarray(Image.fromarray(np.uint8(n*255)).resize((216,384),Image.Resampling.BICUBIC),dtype=np.float32)/255
+def field_image(base,a,b,light,glow,seed):
+    # Filmic tone mapping of two light sources, slight grain, corner falloff.
+    light=np.clip(light,0,2.4);glow=np.clip(glow,0,2.4)
+    rgbv=np.array(base,dtype=np.float32)[None,None,:]/255 + light[:,:,None]*np.array(a,dtype=np.float32)[None,None,:]/255 + glow[:,:,None]*np.array(b,dtype=np.float32)[None,None,:]/255
+    rgbv=(1-np.exp(-rgbv*1.2))*VIGN[:,:,None]
+    rgbv+=((texture(seed)-.5)*.026)[:,:,None]
+    return Image.fromarray(np.uint8(gain(rgbv)*255)).resize((W,H),Image.Resampling.BICUBIC)
 def frame(style,seed,t,feat):
     kick,bass,mid,high,spec,wave=feat
-    base,a,b=palette(style,seed);r=random.Random(1977+seed)
-    phase=r.uniform(0,math.tau);sign=r.choice((-1,1));cx=W/2+math.sin(t*.64+phase)*36;cy=H/2
-    im=Image.new("RGB",(W,H),base);d=ImageDraw.Draw(im)
-    pulse=1+kick*.18
-    if style==0: # type-led editorial: diagonal slabs, margins, sharp contrast
-        shift=int(160*math.sin(t*.7+phase)+kick*70)
-        d.polygon([(0,0),(W,0),(W,230+shift),(0,410+shift)],fill=blend(base,a,.85))
-        d.polygon([(0,760-shift),(W,600-shift),(W,H),(0,H)],fill=blend(base,b,.18))
-        for k in range(6):
-            y=70+k*24+int(10*high);d.rectangle((30,y,30+int((150+80*k)*float(spec[k*6])),y+3),fill=base)
-        d.line((30,30,30,H-30),fill=b,width=2);d.line((W-30,30,W-30,H-30),fill=b,width=2)
-        d.rectangle((40,680,40+int((W-80)*bass),694),fill=a)
-    elif style==1: # actual logarithmic FFT spectrum
-        for y in range(100,H,80):d.line((25,y,W-25,y),fill=blend(base,a,.13))
-        for i,v in enumerate(spec):
-            x=24+i*10;h=8+float(v)*260
-            col=blend(a,b,i/47)
-            d.rounded_rectangle((x,H*.75-h,x+7,H*.75),radius=3,fill=col)
-            d.rectangle((x,H*.25,x+7,H*.25+float(v)*100),fill=blend(base,col,.32))
-            d.line((x,H*.75-h-10,x+7,H*.75-h-10),fill=b,width=2)
-        rad=int(110+100*kick);d.ellipse((cx-rad,cy-rad,cx+rad,cy+rad),outline=blend(base,a,.35),width=3)
-    elif style==2: # liquid interference field, smoothly morphing
-        xx=GX*pulse;yy=GY*pulse
-        z=np.sin(xx*5.8+np.sin(yy*3.7+t*.8+phase)*2.8+t*.55)+np.sin(yy*6.3+np.cos(xx*4.6-t*.63)*2.2)+np.cos((xx*xx+yy*yy)*(3.5+bass*2.8)-t*1.9)
-        val=gain((np.sin(z*1.65+phase+t*.31)+1)*.5)
-        edge=gain(np.abs(np.sin(z*3.2))*1.1)
-        pix=np.zeros((240,135,3),np.uint8)
-        for k in range(3):pix[:,:,k]=np.clip(base[k]+(a[k]-base[k])*val*.76+(b[k]-base[k])*edge*.20,0,255)
-        im=Image.fromarray(pix).resize((W,H),Image.Resampling.BICUBIC);d=ImageDraw.Draw(im)
-    elif style==3: # perspective tunnel, actual changing vanishing point
-        vx=cx+45*math.sin(t*.5);vy=cy+70*math.cos(t*.33+phase)
-        n=7+seed%4;rot=t*.24*sign+phase
-        rings=[]
-        for k in range(13):
-            z=((k/13+t*.32+bass*.09)%1)**2;rad=20+z*720
-            pts=[(vx+math.cos(rot+q*math.tau/n)*rad,vy+math.sin(rot+q*math.tau/n)*rad*1.25) for q in range(n)]
-            rings.append((rad,pts))
-        rings.sort()
-        for k,(rad,pts) in enumerate(rings):
-            col=blend(base,a,.25+.6*k/12)
-            d.line(pts+[pts[0]],fill=col,width=1+int(kick*3))
-        for q in range(n):d.line((rings[0][1][q],rings[-1][1][q]),fill=blend(base,b,.45),width=2)
-    elif style==4: # monochrome grain / moving film-light
-        rad=np.sqrt((GX-.3*math.sin(t*.5+phase))**2+(GY-.55*math.cos(t*.32))**2)
-        field=gain(1-rad*.68)*(.52+.18*kick)
-        grain=np.random.default_rng(seed*100000+int(t*12)).normal(0,.022,field.shape)
-        mono=np.uint8(gain(field+grain)*255)
-        im=Image.fromarray(mono).convert("RGB").resize((W,H),Image.Resampling.BILINEAR);d=ImageDraw.Draw(im)
-        for y in range(0,H,9):d.line((0,y,W,y),fill=(18,18,18),width=1)
-        for k in range(5):
-            rr=100+k*75+int(bass*50);d.ellipse((cx-rr,cy-rr,cx+rr,cy+rr),outline=(80+k*15,)*3,width=1)
-        d.rectangle((25,25,W-25,H-25),outline=(143,143,143),width=1)
-    elif style==5: # real PCM oscilloscope traces
-        for k in range(9):d.line((0,k*120,W,k*120),fill=blend(base,a,.10))
-        for k in range(6):d.line((k*108,0,k*108,H),fill=blend(base,a,.10))
-        for y,amp,c in [(H*.26,125,a),(H*.74,145,b),(H*.50,70,blend(base,a,.6))]:
-            vals=wave if y!=H*.74 else wave[::-1]
-            points=[(20+i*(W-40)/(len(vals)-1),y+float(v)*amp*2.5*pulse) for i,v in enumerate(vals)]
-            d.line(points,fill=blend(base,c,.25),width=11);d.line(points,fill=c,width=3)
-        for i,v in enumerate(spec[::2]):
-            d.rectangle((30+i*20,895-float(v)*100,42+i*20,895),fill=blend(a,b,i/24))
-    elif style==6: # animated digital glitch bands and spectral chromatic splits
-        rr=random.Random(seed*1234+int(t*(7+high*5)))
-        for k in range(24):
-            y=rr.randrange(H);h=rr.randrange(2,18+int(kick*80));x=rr.randrange(-W//3,W);w=rr.randrange(30,W)
-            col=blend(base,a if k%2 else b,.15+.65*float(spec[k*2]))
-            d.rectangle((x,y,x+w,y+h),fill=col)
-        for k in range(4):
-            y=int((t*120+k*223)%H);d.line((0,y,W,y+int(60*kick)),fill=a if k%2 else b,width=2+int(high*3))
-        off=int(10+kick*40)
-        d.rectangle((65+off,100,475+off,855),outline=b,width=3)
-        d.rectangle((65-off,100,475-off,855),outline=a,width=3)
-    elif style==7: # rotational kaleidoscope; mirrored angular geometry
-        n=6+2*(seed%4);rot=t*.21*sign+phase
-        for k in range(4):
-            rr=(150+k*160)*pulse
-            for j in range(n):
-                ang=rot+j*math.tau/n+k*.3
-                p=[(cx+math.cos(ang+o)*rad,cy+math.sin(ang+o)*rad) for o,rad in [(0,rr*.28),(.24,rr),(.49,rr*.56),(.75,rr)]]
-                col=blend(base,a if (j+k)%2 else b,.25+.55*float(spec[(j*3+k*6)%48]))
-                d.polygon(p,fill=col,outline=base,width=2)
-        d.ellipse((cx-65*pulse,cy-65*pulse,cx+65*pulse,cy+65*pulse),fill=base,outline=b,width=2)
-    elif style==8: # chrome orbital sculpture, shaded field and projected orbits
-        rad=np.sqrt((GX*.9)**2+(GY*.9)**2)
-        q=gain(1-rad/(.72+.08*bass));gloss=gain(.5+.5*np.sin(GX*11+GY*6+t*1.1+phase))
-        field=gain(q*(.38+.62*gloss))
-        pix=np.stack([np.uint8(base[k]+(a[k]-base[k])*field) for k in range(3)],axis=-1)
-        im=Image.fromarray(pix).resize((W,H),Image.Resampling.BICUBIC);d=ImageDraw.Draw(im)
-        for k in range(7):
-            rr=120+k*39+kick*35;angle=t*.36+k*.48+phase
-            pts=[]
-            for j in range(81):
-                u=j*math.tau/80;x=math.cos(u)*rr;y=math.sin(u)*rr*.35
-                pts.append((cx+x*math.cos(angle)-y*math.sin(angle),cy+x*math.sin(angle)+y*math.cos(angle)))
-            d.line(pts,fill=blend(base,b,.45+k*.065),width=2)
-    else: # brutal grid, moving cutouts and negative space
-        step=100+seed%5*18
-        for y in range(-step,H+step,step):
-            for x in range(-step,W+step,step):
-                idx=(x//step+y//step*3)%48
-                v=float(spec[idx]);ox=int(math.sin(t*.9+idx)*16+kick*20)
-                if (idx+seed)%3==0:d.rectangle((x+ox,y,x+step*.78+ox,y+step*.78),fill=blend(base,a,.28+.7*v))
-                elif (idx+seed)%3==1:d.line((x,y,x+step,y+step),fill=blend(base,b,.5),width=2)
-        d.polygon([(0,270+kick*70),(W,330+kick*70),(W,560),(0,510)],fill=base)
-        d.line((0,270+kick*70,W,330+kick*70),fill=b,width=5)
+    base,a,b=palette(style,seed);phase=(seed*.6180339887)%6.28
+    x=GX;y=GY
+    r=RAD/(1+.09*kick)
+    angle=ANG+t*.16+phase
+    n=texture(seed)-.5
+    if style==0: # a shaded speaker cone, with metallic rings and bass displacement
+        rr=r*(1+.035*np.sin(angle*5+t))
+        radius=.70+.035*bass
+        mask=gain((radius-rr)*60)
+        # spherical center cap and concentric ridges, directional specular highlights
+        cap=np.sqrt(gain(1-(rr/.33)**2))
+        cone=gain(1-np.abs(rr-.48)/.23)
+        bevel=np.exp(-((rr-radius+.027)/.022)**2)
+        ridges=(.5+.5*np.cos(rr*115))**12
+        light=mask*(.12+.42*cone*(.5+.5*np.cos(angle-.8))+.26*cap)+bevel*(.85+.7*kick)
+        light+=mask*ridges*.13+np.exp(-((rr-.34)/.014)**2)*.32
+        glow=np.exp(-((rr-radius)/.085)**2)*(.14+.38*kick)+cap**6*.48
+        light+=np.exp(-((y+.95+x*.62)/.25)**2)*(.055+.09*high)
+    elif style==1: # electric nebula, live spectrum is drawn over it
+        clouds=np.sin(x*5.2+np.sin(y*3.2+t*.33)*2.6)+np.cos(y*5+x*3-t*.43)+np.sin((x*x+y*y)*5-t*.73)
+        light=gain((clouds-1.1)*.44)*(.42+.3*bass)
+        glow=np.exp(-((r-.76-.05*kick)/.09)**2)*(.25+.4*kick)+np.exp(-((y-.9)/.22)**2)*.12
+    elif style==2: # flowing reflective liquid with curved highlights
+        u=x*5.1+2.7*np.sin(y*3.1+t*.66+phase)
+        v=y*4.2+2.2*np.cos(x*4.4-t*.42)
+        z=np.sin(u)+np.cos(v)+np.sin(u*.57+v*.71+t*.57)
+        folds=.5+.5*np.sin(z*4.4+t*.30)
+        light=(folds**7)*(.50+.55*kick)+gain(z*.26)*.19
+        glow=(.5+.5*np.cos(z*3.2-1))**8*(.22+.28*bass)
+        light*=.5+.5*gain(r)
+    elif style==3: # perspective spiral through a luminous tunnel
+        z=1/(r+.12)
+        spiral=angle*3+z*4.5-t*4.0-bass*.7
+        light=(.5+.5*np.cos(spiral))**18*(.40+.70*kick)*gain(r*1.5)
+        glow=(.5+.5*np.sin(z*9-t*3.8))**14*gain(r*2)*.22
+        light*=gain(1.45-r*.34)
+    elif style==4: # monochrome smoke under a narrow moving spotlight
+        q=np.sin(x*3.8+np.sin(y*4.7+t*.23)*1.8)+np.sin(y*6.3+np.cos(x*4.3-t*.27)*2.2)+np.sin(x*9+y*7+t*.14)*.37
+        smoke=gain((q+.25)*.40)
+        beam=np.exp(-((x+.32*y+math.sin(t*.25+phase)*.26)/.46)**2)
+        light=smoke*beam*(.62+.30*kick)+smoke*.12
+        glow=np.exp(-((r-.7)/.25)**2)*smoke*.18
+    elif style==5: # fiber-optic waves and floating depth
+        f=np.sin(x*7.7+t*1.3+np.sin(y*1.9)*2)
+        center=.64*f
+        light=np.exp(-((y-center)/.038)**2)*(.42+.62*kick)
+        light+=np.exp(-((y-center)/.20)**2)*.12
+        glow=np.exp(-((y+.8-.27*np.cos(x*6.5+t))/ .06)**2)*(.22+.30*mid)
+    elif style==6: # CRT interference; thin spectral streaks, not opaque blocks
+        v=np.sin(y*57+x*3+np.sin(x*7+t*3)*4+phase)
+        q=np.sin(y*8+t*.8+np.cos(x*6-t)*2.7)
+        light=gain(q*.8)**3*(.23+.54*kick)+gain(v)**16*(.12+.15*high)
+        glow=np.exp(-((x-.25*np.sin(y*5+t*1.8))/.10)**2)*(.12+.24*kick)
+    elif style==7: # faceted diffraction / mirrored crystal
+        sectors=5+seed%4
+        mirror=np.abs(np.sin(angle*sectors*.5))
+        z=mirror*5.8+r*6.3-t*.64
+        light=(.5+.5*np.cos(z*2.3))**9*(.3+.52*kick)*gain(r+.18)
+        glow=(.5+.5*np.sin(mirror*9-r*5+t*.5))**12*.36
+        light+=np.exp(-((r-.62)/.036)**2)*.32
+    elif style==8: # shaded metal sphere with reflected studio strip lights
+        rr=(x*x+(y*.98)**2)/(.73+.04*kick)**2
+        mask=gain((1-rr)*65)
+        nz=np.sqrt(gain(1-rr));nx=x/(.73+.04*kick);ny=y/(.73+.04*kick)
+        refl=nx*.86+ny*.32+nz*.28
+        stripes=(.5+.5*np.cos(refl*12+t*.9+np.sin(ny*5+phase)))**11
+        specular=gain(nx*(-.4)+ny*(-.55)+nz*.73)**16
+        light=mask*(.11+.76*stripes+.72*specular+.26*nz)
+        glow=mask*(.15+.3*(.5+.5*np.cos(refl*5-t*.6)))+np.exp(-((r-.74)/.085)**2)*(.18+.20*bass)
+    else: # ember cloud / warped ribbons, warm film lighting
+        curl=np.sin(x*5+y*2+t*.68)+np.sin(y*5-x*2.5+np.cos(x*5+t*.3))
+        band=np.sin(y*9+curl*3.4-t*1.3)
+        light=gain((curl-.2)*.6)*(.21+.3*bass)+gain(band)**19*(.24+.55*kick)*gain(curl+.4)
+        glow=np.exp(-((r-.85)/.33)**2)*gain(curl+.6)*(.13+.25*kick)
+    im=field_image(base,a,b,light,glow,seed)
+    # Sparse depth particles and actual frequency/audio traces, with optical bloom.
+    overlay=Image.new("RGB",(W,H));d=ImageDraw.Draw(overlay)
+    for px,py,z,sz in particles(seed):
+        xx=(px+.15*math.sin(t*.22+z*6))*W*.61+W/2
+        yy=((py+1+t*(.022+.024*abs(z)))%2-1)*H*.55+H/2
+        v=.18+.65*float(spec[int(abs(z)*47)]) 
+        radius=max(1,int((sz+1)*1.1+kick*.8))
+        c=blend((0,0,0),b if z>0 else a,v)
+        d.ellipse((xx-radius,yy-radius,xx+radius,yy+radius),fill=c)
+    # Leave a clean central text region. The waveform/spectrum has no decorative labels or frame.
+    if style in (0,3,7,8):
+        cx,cy=W/2,H/2;rad=W*(.365+.019*kick)
+        for i,value in enumerate(spec):
+            th=i*math.tau/48+t*.065
+            h=4+float(value)*(22+25*kick)
+            c=blend(a,b,i/47)
+            d.line((cx+math.cos(th)*rad,cy+math.sin(th)*rad,cx+math.cos(th)*(rad+h),cy+math.sin(th)*(rad+h)),fill=c,width=2)
+    elif style in (1,6,9):
+        for i,value in enumerate(spec):
+            xx=25+i*(W-50)/48;h=2+float(value)*(110+40*kick)
+            d.line((xx,H*.82,xx,H*.82-h),fill=blend(a,b,i/47),width=4)
+    else:
+        pts=[(22+i*(W-44)/(len(wave)-1),H*.76+float(v)*90*(1+kick*.55)) for i,v in enumerate(wave)]
+        d.line(pts,fill=a,width=2)
+    from PIL import ImageChops
+    im=ImageChops.add(im,overlay.filter(ImageFilter.GaussianBlur(9)),scale=1.0)
+    im=ImageChops.add(im,overlay,scale=1.0)
     return im
 def draw_spectrum_test():
     silent=(0.,0.,0.,0.,np.zeros(48),np.zeros(128))
