@@ -173,10 +173,9 @@ def recover_jobs():
             if not re.fullmatch(r"jobs/(?:cap-)?[0-9a-f]{32}/state\.json",key):continue
             j=key.split("/")[1]
             state=get_json(j,"state.json")
-            state=migrate_rejected_project(j,state)
-            state=refresh_rejected_visuals(j,state)
+            if not j.startswith("cap-"):continue
             with lock:jobs[j]=state
-            if state.get("status") in ("working","batch"):active.append(j)
+            if state.get("status")=="working":active.append(j)
         print("RESTORED JOBS:",len(jobs),flush=True)
     except Exception as e:
         STORAGE_OK=False;RESTORING=False;print("RESTORE FAILED:",type(e).__name__,flush=True);return
@@ -206,6 +205,7 @@ def get_model(name):
 @app.middleware("http")
 async def auth(req:Request,call_next):
     if req.url.path=="/healthz":return await call_next(req)
+    if req.url.path.startswith("/api/jobs"):return JSONResponse({"detail":"Генератор клипов остановлен"},status_code=410)
     password=os.getenv("RACKS_PASSWORD","")
     if not password:return Response("Server configuration required",status_code=503)
     try:
@@ -216,9 +216,9 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.7-motion","storage":STORAGE_OK and not RESTORING}
+def health():return {"ok":True,"version":"captions-1.0","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
-def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
+def home():return (Path(__file__).parent/"captions.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
     p=subprocess.run([str(x) for x in args],cwd=cwd,capture_output=True,text=True,timeout=900)
     if p.returncode:raise RuntimeError(p.stderr[-2500:])
@@ -761,27 +761,15 @@ if __name__=="__main__":
     import sys
     if len(sys.argv)>2 and sys.argv[1]=="--align-worker":align_child(sys.argv[2])
     elif len(sys.argv)>1 and sys.argv[1]=="--render-test":render_smoke()
-elif __name__=="app" and not os.getenv("RACKS_PASSWORD"):
-    # The existing Docker build imports app with no runtime password.
+elif __name__=="app" and not os.getenv("RACKS_PASSWORD") and not os.getenv("RACKS_CAPTIONS_ONLY"):
     render_smoke()
 
 
 # RACKS CAPTIONS — independent speech-to-video workflow, shared authenticated host.
-CAPTION_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RACKS CAPTIONS</title><style>
-*{box-sizing:border-box}body{background:#101110;color:#f6f6f4;font:15px system-ui;margin:0}main{max-width:650px;margin:auto;padding:22px}small,p{color:#a7aaa5}h1{font-size:clamp(36px,9vw,65px);line-height:.95;letter-spacing:-.065em;margin:24px 0;color:#d7ff77}section,form{background:#191b19;border:1px solid #363936;border-radius:14px;padding:18px;margin:18px 0}label{display:block;margin:12px 0}input,select{display:block;width:100%;background:#111311;color:#fff;border:1px solid #484b46;border-radius:8px;padding:11px;margin-top:6px;font:inherit}button,a.btn{display:block;width:100%;padding:14px;background:#d7ff77;color:#101110;border:0;border-radius:8px;text-decoration:none;font:700 16px system-ui;text-align:center;cursor:pointer;margin:12px 0}button:disabled{opacity:.45;cursor:default}video{display:block;width:100%;max-height:65vh;background:#000;border-radius:8px}a{color:#d7ff77}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}details{margin:15px 0}summary{cursor:pointer;color:#d7ff77}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}[hidden]{display:none!important}
-</style></head><body><main><small>IGORACKS / CLOUD STUDIO</small><h1>RACKS<br>CAPTIONS.</h1><p>Загрузи видео. AI распознает голос, расставит субтитры по словам и вернет готовый MP4.</p><form id="form"><label>Вертикальное видео (MP4 / MOV)<input type="file" name="video" accept="video/*,.mov,.mp4" required></label><label>Язык речи<select name="language"><option value="auto">Авто</option><option value="ru">Русский</option><option value="en">English</option><option value="th">ไทย</option><option value="uk">Українська</option></select></label><details><summary>Оформление и точность</summary><div class="grid"><label>Стиль<select name="style"><option value="karaoke">Подсветка слов</option><option value="word">Одно слово</option><option value="plain">Фраза</option></select></label><label>Цвет<select name="accent"><option value="lime">Лайм</option><option value="yellow">Желтый</option><option value="white">Белый</option></select></label><label>Размер<select name="size"><option value="64">Средний</option><option value="52">Маленький</option><option value="80">Крупный</option></select></label><label>Позиция<select name="position"><option value="lower">Ниже центра</option><option value="center">По центру</option><option value="upper">Выше центра</option></select></label></div><label>Модель<select name="model"><option value="base">Base — быстрее</option><option value="small">Small — точнее, больше памяти</option></select></label></details><small>До 250 МБ и 5 минут. Разрешение и частота кадров сохраняются, если это позволяет формат. Готовые MP4 и SRT сохраняются в постоянном хранилище.</small><button id="go">Создать видео с субтитрами</button></form><section id="result" hidden><pre id="status" role="status"></pre><video id="preview" controls playsinline hidden></video><a id="download" class="btn" hidden>Скачать MP4</a><a id="srt" hidden>Скачать SRT</a></section><p><a href="/">← RACKSCLIPS / История всех проектов</a></p></main><script>
-const e=id=>document.getElementById(id);let timer=null,job=null;
-async function req(url,opts){let r=await fetch(url,opts);let s=await r.text(),x;try{x=JSON.parse(s)}catch{throw Error('HTTP '+r.status+': '+s.slice(0,240))}if(!r.ok)throw Error(typeof x.detail==='string'?x.detail:JSON.stringify(x.detail||x));return x}
-function fail(err){clearTimeout(timer);e('status').textContent='Ошибка: '+err.message;e('go').disabled=false}
-async function poll(){try{let x=await req('/api/captions/'+job);e('status').textContent=x.message;if(x.status==='caption_ready'){const u='/api/captions/'+job+'/video';e('preview').src=u;e('preview').hidden=false;e('download').href=u+'?download=1';e('download').hidden=false;e('srt').href='/api/captions/'+job+'/srt';e('srt').hidden=false;e('go').disabled=false;return}if(x.status==='error'){e('go').disabled=false;sessionStorage.removeItem('captionJob');return}timer=setTimeout(poll,2000)}catch(err){fail(err)}}
-e('form').onsubmit=async ev=>{ev.preventDefault();clearTimeout(timer);e('go').disabled=true;e('result').hidden=false;e('preview').removeAttribute('src');for(const k of ['preview','download','srt'])e(k).hidden=true;e('status').textContent='Загрузка видео…';try{job=(await req('/api/captions',{method:'POST',body:new FormData(ev.target)})).id;sessionStorage.setItem('captionJob',job);poll()}catch(err){fail(err)}};
-try{job=sessionStorage.getItem('captionJob');if(job){e('result').hidden=false;e('go').disabled=true;poll()}}catch{}
-</script></body></html>"""
-
 @app.get("/captions",response_class=HTMLResponse)
 @app.get("/captions/",response_class=HTMLResponse)
 def captions_home():
-    return CAPTION_HTML
+    return (Path(__file__).parent/"captions.html").read_text(encoding="utf8")
 
 def cap_stamp(t,srt=False):
     n=max(0,round(t*(1000 if srt else 100)))
@@ -797,54 +785,90 @@ def cap_groups(words):
         groups[-1].append(w)
     return groups
 
+def cap_dimensions(info):
+    v=next(s for s in info["streams"] if s["codec_type"]=="video" and not s.get("disposition",{}).get("attached_pic"))
+    w,h=int(v["width"]),int(v["height"])
+    rotation=next((x.get("rotation",0) for x in v.get("side_data_list",[]) if "rotation" in x),v.get("tags",{}).get("rotate",0))
+    if abs(int(float(rotation)))%180==90:w,h=h,w
+    # Stay within 1080p pixel budget, preserving aspect and rotation.
+    scale=min(1.,1080/min(w,h),1920/max(w,h))
+    return max(2,int(w*scale)//2*2),max(2,int(h*scale)//2*2)
+
 def cap_write_subs(root,words,cfg):
-    groups=cap_groups(words)
-    accent={"lime":"&H0077FFD7","yellow":"&H0000E8FF","white":"&H00FFFFFF"}[cfg["accent"]]
-    y={"lower":1350,"center":960,"upper":600}[cfg["position"]]
+    from PIL import ImageFont
+    from functools import lru_cache
+    W,H=cfg.get("dimensions",(1080,1920))
+    # Virtual subtitle canvas has a constant short side; scales across portrait/landscape.
+    factor=1080/min(W,H);W,H=round(W*factor),round(H*factor)
+    y=round(H*{"lower":.72,"center":.50,"upper":.32}[cfg["position"]])
     size=cfg["size"]
+    font_path="/usr/local/share/fonts/racks/Montserrat-ExtraBold.ttf"
+    @lru_cache(maxsize=64)
+    def font(n):return ImageFont.truetype(font_path,n)
+    def safe(s):return s.replace("\\","＼").replace("{","｛").replace("}","｝").replace("\n"," ")
+    maxwidth=W*.78
+    def fit(text):
+        n=size
+        while n>16 and font(n).getlength(text)>maxwidth:n=max(16,n-2)
+        return n
+    groups=cap_groups(words)
     header=f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
-WrapStyle: 0
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,DejaVu Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H66000000,-1,0,0,0,100,100,0,0,1,5,1,5,75,75,0,1
+Style: Main,Montserrat ExtraBold,{size},&H00FFFFFF,&H00FFFFFF,&H00101010,&H70000000,0,0,0,0,100,100,0,0,1,2,0,5,80,80,0,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    def safe(s):return s.replace("\\","＼").replace("{","｛").replace("}","｝").replace("\n"," ")
-    def color(c):return r"{\1c"+c+"&}"
-    pos=r"{\pos(540,"+str(y)+")}"
-    events=[]; subs=[]
-    def add(a,b,t):
-        if round(b*100)>round(a*100):events.append(f"Dialogue: 0,{cap_stamp(a)},{cap_stamp(b)},Main,,0,0,0,,{pos}{t}")
+    events=[];subs=[]
+    def add(a,b,items):
+        if round(b*100)<=round(a*100):return
+        phrase=" ".join(safe(w["word"]) for w in items)
+        lines=[phrase]
+        if len(items)>1 and font(size).getlength(phrase)>maxwidth:
+            split=min(range(1,len(items)),key=lambda i:max(font(size).getlength(" ".join(w["word"] for w in items[:i])),font(size).getlength(" ".join(w["word"] for w in items[i:]))))
+            lines=[" ".join(safe(w["word"]) for w in part) for part in (items[:split],items[split:])]
+        fs=min(fit(line) for line in lines)
+        text=r"\N".join(lines)
+        pos=rf"\an5\pos({W//2},{y})\fs{fs}"
+        shadow=rf"\an5\pos({W//2},{y+5})\fs{fs}\1c&H000000&\3c&H000000&\bord8\blur7\shad0\alpha&H38&"
+        events.append(f"Dialogue: 0,{cap_stamp(a)},{cap_stamp(b)},Main,,0,0,0,,{{{shadow}}}{text}")
+        events.append(f"Dialogue: 1,{cap_stamp(a)},{cap_stamp(b)},Main,,0,0,0,,{{{pos}\\bord2\\blur0.4\\shad0}}{text}")
     for idx,g in enumerate(groups,1):
         a,b=g[0]["start"],g[-1]["end"]
         subs.append(f"{idx}\n{cap_stamp(a,True)} --> {cap_stamp(b,True)}\n"+" ".join(x["word"] for x in g))
-        if cfg["style"]=="plain":
-            add(a,b," ".join(safe(w["word"]) for w in g))
-            continue
-        for i,w in enumerate(g):
-            end=w["end"]
-            if i+1<len(g) and g[i+1]["start"]-end<=.20:end=g[i+1]["start"]
-            if cfg["style"]=="word":
-                t=color(accent)+safe(w["word"])
-            else:
-                t=" ".join(color(accent if k==i else "&H00FFFFFF")+safe(x["word"]) for k,x in enumerate(g))
-            add(w["start"],end,t)
+        if cfg["style"]=="plain":add(a,b,g)
+        else:
+            for i,w in enumerate(g):
+                end=w["end"]
+                if i+1<len(g) and 0<=g[i+1]["start"]-end<=.15:end=g[i+1]["start"]
+                add(w["start"],end,[w])
+    if not events:raise ValueError("Нет субтитров с пригодными таймкодами")
     (root/"captions.ass").write_text(header+"\n".join(events)+"\n",encoding="utf8")
     (root/"captions.srt").write_text("\n\n".join(subs)+"\n",encoding="utf8")
 
 def cap_render(root):
-    cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","1","-i",root/"input.video","-map","0:v:0","-map","0:a:0","-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1,ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","1","-preset","veryfast","-crf","18","-fps_mode","passthrough","-c:a","aac","-b:a","192k","-movflags","+faststart",root/"partial.mp4"],cwd=root)
+    cfg=json.loads((root/"config.json").read_text(encoding="utf8"))
+    w,h=cfg["dimensions"]
+    vf=f"scale={w}:{h}:flags=lanczos,setsar=1,ass=captions.ass:fontsdir=/usr/local/share/fonts/racks,format=yuv420p"
+    cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-i",root/"input.video","-map","0:v:0","-map","0:a:0","-vf",vf,"-c:v","libx264","-threads","1","-preset","veryfast","-crf","19","-fps_mode","passthrough","-c:a","aac","-b:a","192k","-movflags","+faststart",root/"partial.mp4"],cwd=root)
     (root/"partial.mp4").replace(root/"output.mp4")
 
 def cap_child(root):
     root=Path(root)
     try:
         cfg=json.loads((root/"config.json").read_text(encoding="utf8"))
+        if cfg.get("mode")=="rap" and cfg.get("lyrics","").strip():
+            result=align_job(root,root/"speech.wav",None,cfg["lyrics"],"ru" if cfg["language"]=="auto" else cfg["language"],cfg["model"],duration(root/"speech.wav"),lambda msg: (root/"caption-progress.txt").write_text(msg,encoding="utf8"))
+            words=result["words"]
+            cap_write_subs(root,words,cfg)
+            (root/"words.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf8")
+            (root/"caption-report.txt").write_text(result["report"],encoding="utf8")
+            return
         m=get_model(cfg["model"])
         lang=None if cfg["language"]=="auto" else cfg["language"]
         result=m.transcribe(str(root/"speech.wav"),language=lang,word_timestamps=True,regroup=False,condition_on_previous_text=False,verbose=False,fp16=False)
@@ -872,14 +896,21 @@ def cap_process(j,root,cfg):
             if not any(s["codec_type"]=="audio" for s in info["streams"]):raise ValueError("В файле нет звуковой дорожки")
             length=float(info["format"]["duration"])
             if not 0<length<=300:raise ValueError("Максимальная длительность видео — 5 минут")
-            update(j,message="Извлекаю голос из видео")
+            cfg["dimensions"]=cap_dimensions(info)
+            update(j,message="Извлекаю звук из видео")
             cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",root/"input.video","-map","0:a:0","-vn","-af","aresample=async=1:first_pts=0","-ac","1","-ar","16000",root/"speech.wav"])
             (root/"config.json").write_text(json.dumps(cfg),encoding="utf8")
             update(j,message="AI распознает речь и определяет таймкод каждого слова. При первом запуске модель может скачиваться.")
             import sys
             env=dict(os.environ,OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",MALLOC_ARENA_MAX="2")
             p=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--caption-worker",str(root)],env=env)
-            try:p.wait(timeout=900)
+            try:
+                started=time.monotonic()
+                while p.poll() is None:
+                    progress=root/"caption-progress.txt"
+                    if progress.exists():update(j,message=progress.read_text(encoding="utf8"))
+                    if time.monotonic()-started>900:raise RuntimeError("AI превысил лимит времени")
+                    time.sleep(1)
             finally:
                 if p.poll() is None:p.kill();p.wait()
             if p.returncode:
@@ -892,7 +923,9 @@ def cap_process(j,root,cfg):
                 (root/name).unlink(missing_ok=True)
             upload_obj(j,"output.mp4",root/"output.mp4","video/mp4")
             upload_obj(j,"captions.srt",root/"captions.srt","application/x-subrip")
-            update(j,status="caption_ready",message=f"Готово · {n} слов. Видео сохранено в хранилище.",done=1,finished=time.time())
+            report=(root/"caption-report.txt").read_text(encoding="utf8") if (root/"caption-report.txt").exists() else ""
+            upload_obj(j,"words.json",root/"words.json","application/json")
+            update(j,status="caption_ready",message=f"Готово · {n} слов. Видео сохранено. "+report,done=1,finished=time.time())
             shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
         update(j,status="error",message=str(e),finished=time.time())
@@ -910,8 +943,8 @@ def cap_cleanup():
                 jobs.pop(j,None);shutil.rmtree(p,ignore_errors=True)
 
 @app.post("/api/captions")
-async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("base"),style:str=Form("karaoke"),accent:str=Form("lime"),size:int=Form(64),position:str=Form("lower")):
-    if language not in ("auto","ru","en","th","uk") or model not in ("base","small") or style not in ("karaoke","word","plain") or accent not in ("lime","yellow","white") or size not in (52,64,80) or position not in ("lower","center","upper"):
+async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("base"),style:str=Form("plain"),accent:str=Form("white"),size:int=Form(80),position:str=Form("lower"),mode:str=Form("speech"),lyrics:str=Form("")):
+    if language not in ("auto","ru","en","th","uk") or model not in ("base","small") or style not in ("karaoke","word","plain") or accent not in ("lime","yellow","white") or size not in (52,64,80,96) or position not in ("lower","center","upper") or mode not in ("speech","rap") or len(lyrics)>30000:
         raise HTTPException(400,"Некорректные настройки")
     require_storage()
     with lock:
@@ -926,7 +959,7 @@ async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:
         with lock:jobs.pop(j,None)
         shutil.rmtree(root,ignore_errors=True)
         raise
-    cfg=dict(language=language,model=model,style=style,accent=accent,size=size,position=position)
+    cfg=dict(language=language,model=model,style=style,accent="white",size=size,position=position,mode=mode,lyrics=lyrics)
     try:
         upload_obj(j,"input.video",root/"input.video")
         put_json(j,"config.json",cfg)
@@ -935,6 +968,28 @@ async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:
         with lock:jobs.pop(j,None)
         shutil.rmtree(root,ignore_errors=True)
         raise
+    threading.Thread(target=cap_process,args=(j,root,cfg),daemon=True).start()
+    return {"id":j}
+
+@app.get("/api/captions")
+def cap_history():
+    require_storage()
+    with lock:return [{"id":j,**x} for j,x in sorted(jobs.items(),key=lambda v:v[1].get("created",0),reverse=True) if j.startswith("cap-")]
+
+@app.post("/api/captions/{j}/retry")
+def cap_retry(j:str):
+    require_storage()
+    with lock:
+        if not j.startswith("cap-") or j not in jobs:raise HTTPException(404)
+        if jobs[j]["status"]!="error":raise HTTPException(409,"Задача не в состоянии ошибки")
+        if any(x["status"]=="working" for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
+        jobs[j].update(status="working",message="Восстанавливаю исходное видео")
+    try:
+        root=BASE/j;root.mkdir(exist_ok=True)
+        fetch_obj(j,"input.video",root/"input.video")
+        cfg=get_json(j,"config.json");save_state(j)
+    except Exception as e:
+        update(j,status="error",message=str(e));raise HTTPException(503,"Не удалось восстановить исходное видео")
     threading.Thread(target=cap_process,args=(j,root,cfg),daemon=True).start()
     return {"id":j}
 
@@ -956,19 +1011,23 @@ def cap_download(j:str,kind:str,download:bool=False):
 def cap_smoke():
     with tempfile.TemporaryDirectory() as d:
         root=Path(d)
-        cfg=dict(accent="lime",size=64,position="lower",style="karaoke")
-        words=[dict(word="Привет",start=.3,end=.8),dict(word="мир!",start=.9,end=1.5)]
+        cfg=dict(accent="white",size=80,position="lower",style="plain",dimensions=(360,640))
+        (root/"config.json").write_text(json.dumps(cfg),encoding="utf8")
+        assert Path("/usr/local/share/fonts/racks/Montserrat-ExtraBold.ttf").is_file()
+        assert "Montserrat" in cmd(["fc-match","-f","%{family} %{style}","Montserrat ExtraBold"])
+        words=[dict(word="Привет",start=.3,end=.8),dict(word="мир!",start=1.05,end=1.5)]
         cap_write_subs(root,words,cfg)
         assert "00:00:00,300" in (root/"captions.srt").read_text()
+        assert "Montserrat ExtraBold" in (root/"captions.ass").read_text()
         cmd(["ffmpeg","-v","error","-y","-f","lavfi","-i","color=c=black:s=360x640:r=24","-f","lavfi","-i","sine=frequency=220","-t","2","-c:v","libx264","-threads","1","-c:a","aac","-f","mp4",root/"input.video"])
         cap_render(root)
         info=json.loads(cmd(["ffprobe","-v","error","-show_streams","-of","json",root/"output.mp4"]))
         v=next(x for x in info["streams"] if x["codec_type"]=="video")
         assert (v["width"],v["height"],v["r_frame_rate"])==(360,640,"24/1")
         assert any(x["codec_type"]=="audio" for x in info["streams"])
-        frames=[cmd(["ffmpeg","-v","error","-ss",str(t),"-i",root/"output.mp4","-frames:v","1","-an","-threads","1","-f","md5","-"]) for t in (.1,.5,1.1)]
+        frames=[cmd(["ffmpeg","-v","error","-ss",str(t),"-i",root/"output.mp4","-frames:v","1","-an","-threads","1","-f","md5","-"]) for t in (.1,.5,1.2)]
         assert len(set(frames))==3,"Caption frames did not change"
-        print("CAPTION SMOKE PASSED: MP4, original dimensions/FPS, audio, Cyrillic and changing words",flush=True)
+        print("CAPTION SMOKE PASSED: Montserrat white, soft shadow, Cyrillic, original dimensions/FPS and audio",flush=True)
 
 if __name__=="__main__":
     import sys
