@@ -771,6 +771,10 @@ elif __name__=="app" and not os.getenv("RACKS_PASSWORD") and not os.getenv("RACK
 def captions_home():
     return (Path(__file__).parent/"captions.html").read_text(encoding="utf8")
 
+@app.get("/caption-font.ttf")
+def caption_font():
+    return FileResponse("/usr/local/share/fonts/racks/Montserrat-ExtraBold.ttf",media_type="font/ttf",headers={"Cache-Control":"private, max-age=86400"})
+
 def cap_stamp(t,srt=False):
     n=max(0,round(t*(1000 if srt else 100)))
     unit=1000 if srt else 100
@@ -841,7 +845,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for idx,g in enumerate(groups,1):
         a,b=g[0]["start"],g[-1]["end"]
         subs.append(f"{idx}\n{cap_stamp(a,True)} --> {cap_stamp(b,True)}\n"+" ".join(x["word"] for x in g))
-        if cfg["style"]=="plain":add(a,b,g)
+        if cfg["style"] in ("plain","karaoke"):add(a,b,g)
         else:
             for i,w in enumerate(g):
                 end=w["end"]
@@ -897,26 +901,34 @@ def cap_process(j,root,cfg):
             length=float(info["format"]["duration"])
             if not 0<length<=300:raise ValueError("Максимальная длительность видео — 5 минут")
             cfg["dimensions"]=cap_dimensions(info)
-            update(j,message="Извлекаю звук из видео")
-            cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",root/"input.video","-map","0:a:0","-vn","-af","aresample=async=1:first_pts=0","-ac","1","-ar","16000",root/"speech.wav"])
             (root/"config.json").write_text(json.dumps(cfg),encoding="utf8")
-            update(j,message="AI распознает речь и определяет таймкод каждого слова. При первом запуске модель может скачиваться.")
-            import sys
-            env=dict(os.environ,OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",MALLOC_ARENA_MAX="2")
-            p=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--caption-worker",str(root)],env=env)
-            try:
-                started=time.monotonic()
-                while p.poll() is None:
-                    progress=root/"caption-progress.txt"
-                    if progress.exists():update(j,message=progress.read_text(encoding="utf8"))
-                    if time.monotonic()-started>900:raise RuntimeError("AI превысил лимит времени")
-                    time.sleep(1)
-            finally:
-                if p.poll() is None:p.kill();p.wait()
-            if p.returncode:
-                error=root/"caption-error.txt"
-                raise RuntimeError(error.read_text(encoding="utf8") if error.exists() else f"AI завершился с кодом {p.returncode}. Попробуй модель Base.")
-            update(j,message="Речь распознана. Накладываю субтитры на исходное видео")
+            if exists(j,"words.json"):
+                fetch_obj(j,"words.json",root/"words.json")
+                if exists(j,"caption-report.txt"):fetch_obj(j,"caption-report.txt",root/"caption-report.txt")
+                cap_write_subs(root,json.loads((root/"words.json").read_text(encoding="utf8")),cfg)
+            else:
+                update(j,message="Извлекаю звук из видео")
+                cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",root/"input.video","-map","0:a:0","-vn","-af","aresample=async=1:first_pts=0","-ac","1","-ar","16000",root/"speech.wav"])
+                (root/"config.json").write_text(json.dumps(cfg),encoding="utf8")
+                update(j,message="AI распознает речь и определяет таймкод каждого слова. При первом запуске модель может скачиваться.")
+                import sys
+                env=dict(os.environ,OMP_NUM_THREADS="2",MKL_NUM_THREADS="2",OPENBLAS_NUM_THREADS="1",MALLOC_ARENA_MAX="2")
+                p=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--caption-worker",str(root)],env=env)
+                try:
+                    started=time.monotonic()
+                    while p.poll() is None:
+                        progress=root/"caption-progress.txt"
+                        if progress.exists():update(j,message=progress.read_text(encoding="utf8"))
+                        if time.monotonic()-started>900:raise RuntimeError("AI превысил лимит времени")
+                        time.sleep(1)
+                finally:
+                    if p.poll() is None:p.kill();p.wait()
+                if p.returncode:
+                    error=root/"caption-error.txt"
+                    raise RuntimeError(error.read_text(encoding="utf8") if error.exists() else f"AI завершился с кодом {p.returncode}. Попробуй модель Base.")
+                upload_obj(j,"words.json",root/"words.json","application/json")
+                if (root/"caption-report.txt").exists():upload_obj(j,"caption-report.txt",root/"caption-report.txt","text/plain")
+            update(j,message="Таймкоды готовы. Накладываю субтитры на исходное видео")
             cap_render(root)
             n=len(json.loads((root/"words.json").read_text(encoding="utf8")))
             for name in ("input.video","speech.wav"):
@@ -924,7 +936,6 @@ def cap_process(j,root,cfg):
             upload_obj(j,"output.mp4",root/"output.mp4","video/mp4")
             upload_obj(j,"captions.srt",root/"captions.srt","application/x-subrip")
             report=(root/"caption-report.txt").read_text(encoding="utf8") if (root/"caption-report.txt").exists() else ""
-            upload_obj(j,"words.json",root/"words.json","application/json")
             update(j,status="caption_ready",message=f"Готово · {n} слов. Видео сохранено. "+report,done=1,finished=time.time())
             shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
@@ -1015,7 +1026,7 @@ def cap_smoke():
         (root/"config.json").write_text(json.dumps(cfg),encoding="utf8")
         assert Path("/usr/local/share/fonts/racks/Montserrat-ExtraBold.ttf").is_file()
         assert "Montserrat" in cmd(["fc-match","-f","%{family} %{style}","Montserrat ExtraBold"])
-        words=[dict(word="Привет",start=.3,end=.8),dict(word="мир!",start=1.05,end=1.5)]
+        words=[dict(word="Привет",start=.3,end=.7),dict(word="мир!",start=1.1,end=1.5)]
         cap_write_subs(root,words,cfg)
         assert "00:00:00,300" in (root/"captions.srt").read_text()
         assert "Montserrat ExtraBold" in (root/"captions.ass").read_text()
