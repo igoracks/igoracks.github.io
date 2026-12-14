@@ -136,7 +136,7 @@ def restore_local(j,cfg):
     if cfg.get("background"):fetch_obj(source,"background.mp4",root/"backgrounds"/"background.mp4")
     return root
 def migrate_rejected_project(j,state):
-    if j!="2854cbce90430263714f9cf708418381" or state.get("engine")=="motion-v2":return state
+    if j!="2854cbce90430263714f9cf708418381" or state.get("engine") in ("motion-v2","motion-v3"):return state
     if state.get("status") not in ("complete","working") or (state.get("status")=="working" and not state.get("replacing_rejected")):return state
     if not exists(j,"master.audio") or not exists(j,"alignment-result.json") or not exists(j,"config.json"):raise RuntimeError("Исходник или таймкоды отсутствуют: удаление отменено")
     state.update(status="working",message="Обновление визуального движка: удаляю отклонённые ролики",done=0,replacing_rejected=True)
@@ -150,6 +150,19 @@ def migrate_rejected_project(j,state):
     print("REJECTED OUTPUTS DELETED:",len(doomed)-2,"MP4; archive removed; master and timing retained",flush=True)
     return state
 
+def motion_preview_key(j,name):
+    return "motion3/"+name if jobs.get(j,{}).get("engine")=="motion-v3" else name
+
+def refresh_rejected_visuals(j,state):
+    # Refresh only the reviewed project and never overwrite a saved batch.
+    if j!="2854cbce90430263714f9cf708418381" or state.get("engine")!="motion-v2":return state
+    if state.get("status") not in ("preview","error","working") or any(keys(obj(j,"videos/"))):return state
+    if not exists(j,"alignment-result.json") or not exists(j,"master.audio"):return state
+    state.update(engine="motion-v3",status="working",samples_ready=False,done=0,message="Новый визуальный движок: готовлю превью из сохранённой синхронизации")
+    put_json(j,"state.json",state)
+    print("VISUAL REFRESH QUEUED: existing song and alignment retained; old files untouched",flush=True)
+    return state
+
 def recover_jobs():
     global STORAGE_OK,RESTORING
     if not verify_storage():
@@ -161,6 +174,7 @@ def recover_jobs():
             j=key.split("/")[1]
             state=get_json(j,"state.json")
             state=migrate_rejected_project(j,state)
+            state=refresh_rejected_visuals(j,state)
             with lock:jobs[j]=state
             if state.get("status") in ("working","batch"):active.append(j)
         print("RESTORED JOBS:",len(jobs),flush=True)
@@ -202,7 +216,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.6.1-motion","storage":STORAGE_OK and not RESTORING}
+def health():return {"ok":True,"version":"0.7-motion","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -541,7 +555,7 @@ def create_style_samples(j,root,cfg,result,audio):
     fixed=exact_windows(result["words"],length,d)[0]
     r=make_renderer(root,master,result["words"],cfg["artist"],cfg["title"],d,720,length,audio=audio,fixed_start=fixed,force_motion=True)
     for i,style in enumerate(motion.STYLES):
-        name=f"samples/style_{i+1:02}.mp4"
+        name=motion_preview_key(j,f"samples/style_{i+1:02}.mp4")
         if not exists(j,name):
             update(j,message=f"Превью стилей {i+1}/10 · {style}")
             file=root/"style.mp4";r(i,file);upload_obj(j,name,file,"video/mp4");file.unlink(missing_ok=True)
@@ -558,13 +572,13 @@ def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,reso
                 result=json.loads((root/"alignment-result.json").read_text(encoding="utf8"))
                 update(j,alignment_report=result["report"],message="Использую сохранённые таймкоды")
                 r=make_renderer(root,root/"master.audio",result["words"],artist,title,clip_seconds,resolution,duration(root/"master.audio"))
-                if not exists(j,"preview.mp4"):r(0,root/"preview.mp4")
+                if not exists(j,motion_preview_key(j,"preview.mp4")):r(0,root/"preview.mp4")
             else:
                 r=prepare(j,root/"master.audio",root/"vocal.audio" if cfg.get("vocal") else None,text,artist,title,language,model_name,clip_seconds,resolution)
-            if not exists(j,"preview.mp4"):upload_obj(j,"preview.mp4",root/"preview.mp4","video/mp4")
+            if not exists(j,motion_preview_key(j,"preview.mp4")):upload_obj(j,motion_preview_key(j,"preview.mp4"),root/"preview.mp4","video/mp4")
             result=get_json(j,"alignment-result.json")
             create_style_samples(j,root,cfg,result,r.audio)
-            update(j,status="preview",message="Первый ролик и 10 разных визуальных стилей сохранены. "+jobs[j].get("alignment_report","")+"Проверь превью перед пакетной генерацией.",done=0,engine="motion-v2",samples_ready=True)
+            update(j,status="preview",message="Первый ролик и 10 разных визуальных стилей сохранены. "+jobs[j].get("alignment_report","")+"Проверь превью перед пакетной генерацией.",done=0,engine=jobs[j].get("engine","motion-v3"),samples_ready=True)
             shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
         update(j,status="error",message=str(e))
@@ -622,7 +636,7 @@ async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),ba
         if not 5<=length<=600:raise HTTPException(400,"Песня должна длиться от 5 секунд до 10 минут")
         if seconds==0:seconds=length
         if seconds>length+.001:raise HTTPException(400,"Песня короче выбранной длительности")
-        with lock:jobs[j].update(seconds=seconds,engine="motion-v2")
+        with lock:jobs[j].update(seconds=seconds,engine="motion-v3")
         cfg=dict(artist=artist,title=title,lyrics=lyrics,language=language,model=model,seconds=seconds,length=length,vocal=bool(v),background=bool(background and background.filename))
         upload_obj(j,"master.audio",m)
         if v:upload_obj(j,"vocal.audio",v)
@@ -680,7 +694,7 @@ def start_batch(j:str,count:int=Form(10),seconds:int=Form(-1)):
     with lock:
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
         if variant:
-            jobs[dest]=dict(status="batch",message="Использую сохранённую синхронизацию",done=0,target=count,title=old.get("title","Без названия"),artist=cfg["artist"],created=time.time(),seconds=selected,kind="clips",engine="motion-v2",samples_ready=True,alignment_report=old.get("alignment_report",""))
+            jobs[dest]=dict(status="batch",message="Использую сохранённую синхронизацию",done=0,target=count,title=old.get("title","Без названия"),artist=cfg["artist"],created=time.time(),seconds=selected,kind="clips",engine="motion-v3",samples_ready=True,alignment_report=old.get("alignment_report",""))
         else:jobs[j].update(status="batch",target=count,message=f"Генерация {count} роликов")
     try:
         if variant:
@@ -711,6 +725,7 @@ def download(j:str,kind:str):
     name=mapping.get(kind)
     if re.fullmatch(r"clip_\d{3}\.mp4",kind):name="videos/"+kind
     if re.fullmatch(r"style_(?:0[1-9]|10)\.mp4",kind):name="samples/"+kind
+    if name and (kind=="preview" or kind.startswith("style_")):name=motion_preview_key(j,name)
     if not name or not exists(j,name):raise HTTPException(404)
     return RedirectResponse(signed(j,name,None if kind=="preview" or kind.startswith("style_") else Path(name).name),status_code=302,headers={"Cache-Control":"no-store"})
 video_selftest()
