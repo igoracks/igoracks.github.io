@@ -862,6 +862,36 @@ def cap_render(root):
     cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-threads","1","-filter_threads","1","-i",root/"input.video","-map","0:v:0","-map","0:a:0","-vf",vf,"-c:v","libx264","-threads","1","-preset","veryfast","-crf","19","-fps_mode","passthrough","-c:a","aac","-b:a","192k","-movflags","+faststart",root/"partial.mp4"],cwd=root)
     (root/"partial.mp4").replace(root/"output.mp4")
 
+def cap_cpp_words(root,cfg):
+    import urllib.request
+    model_name={"small":"small-q5_1","base":"base-q5_1"}[cfg["model"]]
+    cache=Path("/tmp/racks-whisper-models");cache.mkdir(exist_ok=True)
+    model=cache/("ggml-"+model_name+".bin")
+    if not model.exists():
+        tmp=model.with_suffix(".download")
+        try:
+            url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"+model.name
+            with urllib.request.urlopen(url,timeout=120) as r,tmp.open("wb") as f:
+                shutil.copyfileobj(r,f)
+            if tmp.stat().st_size<10000000:raise ValueError("Incomplete Whisper model")
+            tmp.replace(model)
+        finally:tmp.unlink(missing_ok=True)
+    args=["whisper-cli","-m",model,"-f",root/"speech.wav","-l",cfg["language"],"-t","2","-bs","3","-bo","3","-ml","1","-sow","-oj","-of",root/"transcript","-ng","-np"]
+    cmd(args)
+    data=json.loads((root/"transcript.json").read_text(encoding="utf8"))
+    words=[];last=0.;length=duration(root/"speech.wav")
+    for seg in data["transcription"]:
+        text=seg["text"].strip()
+        if not text or (text.startswith("[") and text.endswith("]")) or (text.startswith("(") and text.endswith(")")):continue
+        a=max(last,seg["offsets"]["from"]/1000,0.)
+        b=min(length,seg["offsets"]["to"]/1000)
+        if b-a<.015:
+            if words and not any(ch.isalnum() for ch in text):words[-1]["word"]+=text
+            continue
+        words.append(dict(word=text,start=a,end=b));last=b
+    if not words:raise ValueError("Whisper.cpp не распознал речь")
+    return words
+
 def cap_child(root):
     root=Path(root)
     try:
@@ -873,9 +903,19 @@ def cap_child(root):
             (root/"words.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf8")
             (root/"caption-report.txt").write_text(result["report"],encoding="utf8")
             return
-        m=get_model(cfg["model"])
+        try:
+            (root/"caption-progress.txt").write_text("Whisper.cpp: распознавание речи моделью "+cfg["model"],encoding="utf8")
+            words=cap_cpp_words(root,cfg)
+            cap_write_subs(root,words,cfg)
+            (root/"words.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf8")
+            (root/"caption-report.txt").write_text("Whisper.cpp "+cfg["model"],encoding="utf8")
+            return
+        except Exception as exc:
+            print("Whisper.cpp failed, falling back to Base:",str(exc)[:300],flush=True)
+            (root/"caption-progress.txt").write_text("Резервный режим Whisper Base",encoding="utf8")
+        m=get_model("base")
         lang=None if cfg["language"]=="auto" else cfg["language"]
-        result=m.transcribe(str(root/"speech.wav"),language=lang,word_timestamps=True,regroup=False,condition_on_previous_text=False,verbose=False,fp16=False)
+        result=m.transcribe(str(root/"speech.wav"),language=lang,word_timestamps=True,regroup=False,condition_on_previous_text=False,verbose=False,fp16=False,beam_size=3)
         length=duration(root/"speech.wav")
         words=[]; last=0.
         for seg in result.segments:
@@ -888,6 +928,7 @@ def cap_child(root):
         if not words:raise ValueError("AI не обнаружил разборчивой речи. Проверь звуковую дорожку.")
         cap_write_subs(root,words,cfg)
         (root/"words.json").write_text(json.dumps(words,ensure_ascii=False),encoding="utf8")
+        (root/"caption-report.txt").write_text("Whisper Base (резервный режим)",encoding="utf8")
     except Exception as e:
         (root/"caption-error.txt").write_text(str(e),encoding="utf8")
         raise
@@ -905,7 +946,7 @@ def cap_process(j,root,cfg):
             if exists(j,"words.json"):
                 fetch_obj(j,"words.json",root/"words.json")
                 if exists(j,"caption-report.txt"):fetch_obj(j,"caption-report.txt",root/"caption-report.txt")
-                cap_write_subs(root,json.loads((root/"words.json").read_text(encoding="utf8")),cfg)
+                cap_write_subs(root,[w for w in json.loads((root/"words.json").read_text(encoding="utf8")) if w["word"]],cfg)
             else:
                 update(j,message="Извлекаю звук из видео")
                 cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",root/"input.video","-map","0:a:0","-vn","-af","aresample=async=1:first_pts=0","-ac","1","-ar","16000",root/"speech.wav"])
@@ -954,7 +995,7 @@ def cap_cleanup():
                 jobs.pop(j,None);shutil.rmtree(p,ignore_errors=True)
 
 @app.post("/api/captions")
-async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("base"),style:str=Form("plain"),accent:str=Form("white"),size:int=Form(80),position:str=Form("lower"),mode:str=Form("speech"),lyrics:str=Form("")):
+async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("small"),style:str=Form("plain"),accent:str=Form("white"),size:int=Form(80),position:str=Form("lower"),mode:str=Form("speech"),lyrics:str=Form("")):
     if language not in ("auto","ru","en","th","uk") or model not in ("base","small") or style not in ("karaoke","word","plain") or accent not in ("lime","yellow","white") or size not in (52,64,80,96) or position not in ("lower","center","upper") or mode not in ("speech","rap") or len(lyrics)>30000:
         raise HTTPException(400,"Некорректные настройки")
     require_storage()
@@ -1009,6 +1050,38 @@ def cap_status(j:str):
     with lock:
         if not j.startswith("cap-") or j not in jobs:raise HTTPException(404,"Задача не найдена или сервер перезапущен")
         return dict(jobs[j])
+
+@app.get("/api/captions/{j}/words")
+def cap_get_words(j:str):
+    with lock:
+        if not j.startswith("cap-") or jobs.get(j,{}).get("status")!="caption_ready":raise HTTPException(404,"Видео не готово")
+    require_storage()
+    return {"words":get_json(j,"words.json")}
+
+@app.post("/api/captions/{j}/edit")
+def cap_edit(j:str,payload:dict):
+    require_storage()
+    with lock:
+        if not j.startswith("cap-") or jobs.get(j,{}).get("status")!="caption_ready":raise HTTPException(404,"Видео не готово")
+        if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Сервер занят")
+        jobs[j].update(status="working",message="Подготавливаю исправленный текст")
+    root=BASE/j
+    try:
+        words=get_json(j,"words.json")
+        replacements=payload.get("words")
+        if not isinstance(replacements,list) or len(replacements)!=len(words) or not all(isinstance(w,str) and len(w)<=100 for w in replacements) or not any(w.strip() for w in replacements):raise HTTPException(400,"Некорректный текст")
+        for word,new in zip(words,replacements):word["word"]=new.strip().replace("\n"," ").replace("\r"," ")
+        root.mkdir(exist_ok=True)
+        fetch_obj(j,"input.video",root/"input.video")
+        cfg=get_json(j,"config.json")
+        put_json(j,"words.json",words)
+        save_state(j)
+    except Exception as e:
+        update(j,status="caption_ready",message="Не удалось применить исправления: "+str(e))
+        if isinstance(e,HTTPException):raise
+        raise HTTPException(503,"Не удалось подготовить видео")
+    threading.Thread(target=cap_process,args=(j,root,cfg),daemon=True).start()
+    return {"ok":True}
 
 @app.get("/api/captions/{j}/{kind}")
 def cap_download(j:str,kind:str,download:bool=False):
