@@ -114,8 +114,8 @@ class MultipartZip:
         self.finished=True
     def abort(self):
         if not self.finished:s3().abort_multipart_upload(Bucket=BUCKET,Key=self.key,UploadId=self.uid)
-def archive_remote(j,count):
-    sink=MultipartZip(j,"clips.zip")
+def archive_remote(j,count,archive_name="clips.zip"):
+    sink=MultipartZip(j,archive_name)
     try:
         with zipfile.ZipFile(sink,"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
             for i in range(1,count+1):
@@ -130,9 +130,10 @@ def archive_remote(j,count):
         sink.abort();raise
 def restore_local(j,cfg):
     root=BASE/j;root.mkdir(exist_ok=True);(root/"backgrounds").mkdir(exist_ok=True)
-    fetch_obj(j,"master.audio",root/"master.audio")
-    if cfg.get("vocal"):fetch_obj(j,"vocal.audio",root/"vocal.audio")
-    if cfg.get("background"):fetch_obj(j,"background.mp4",root/"backgrounds"/"background.mp4")
+    source=cfg.get("source_id",j)
+    fetch_obj(source,"master.audio",root/"master.audio")
+    if cfg.get("vocal"):fetch_obj(source,"vocal.audio",root/"vocal.audio")
+    if cfg.get("background"):fetch_obj(source,"background.mp4",root/"backgrounds"/"background.mp4")
     return root
 def migrate_rejected_project(j,state):
     if j!="2854cbce90430263714f9cf708418381" or state.get("engine")=="motion-v2":return state
@@ -201,7 +202,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.6-motion","storage":STORAGE_OK and not RESTORING}
+def health():return {"ok":True,"version":"0.6.1-motion","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -574,19 +575,22 @@ def batch(j):
             root=restore_local(j,cfg)
             result=get_json(j,"alignment-result.json")
             r=make_renderer(root,root/"master.audio",result["words"],cfg["artist"],cfg["title"],cfg["seconds"],1080,duration(root/"master.audio"))
+            target=jobs[j].get("target",100)
+            if target not in (10,100):raise ValueError("Некорректное количество роликов")
             existing=set(keys(obj(j,"videos/")))
-            for i in range(100):
+            for i in range(target):
                 name=f"videos/clip_{i+1:03}.mp4"
                 if obj(j,name) not in existing:
                     file=root/"clip.mp4"
-                    update(j,message=f"Рендеринг {i+1}/100")
+                    update(j,message=f"Рендеринг {i+1}/{target}")
                     r(i,file)
                     upload_obj(j,name,file,"video/mp4")
                     file.unlink(missing_ok=True)
-                update(j,done=i+1,message=f"Сохранено в хранилище: {i+1}/100")
+                update(j,done=i+1,message=f"Сохранено в хранилище: {i+1}/{target}")
             update(j,message="Собираю ZIP в постоянном хранилище")
-            if not exists(j,"clips.zip"):archive_remote(j,100)
-            update(j,status="complete",message="100 роликов сохранены. Архив доступен повторно.",done=100)
+            archive_name=f"clips-{target}.zip"
+            if not exists(j,archive_name):archive_remote(j,target,archive_name)
+            update(j,status="complete",message=f"{target} роликов сохранены. Архив доступен повторно.",done=target,target=target,archive_name=archive_name)
             shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
         update(j,status="error",message=str(e))
@@ -619,7 +623,7 @@ async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),ba
         if seconds==0:seconds=length
         if seconds>length+.001:raise HTTPException(400,"Песня короче выбранной длительности")
         with lock:jobs[j].update(seconds=seconds,engine="motion-v2")
-        cfg=dict(artist=artist,title=title,lyrics=lyrics,language=language,model=model,seconds=seconds,vocal=bool(v),background=bool(background and background.filename))
+        cfg=dict(artist=artist,title=title,lyrics=lyrics,language=language,model=model,seconds=seconds,length=length,vocal=bool(v),background=bool(background and background.filename))
         upload_obj(j,"master.audio",m)
         if v:upload_obj(j,"vocal.audio",v)
         if cfg["background"]:upload_obj(j,"background.mp4",root/"backgrounds"/"background.mp4","video/mp4")
@@ -639,21 +643,60 @@ def status(j:str):
     with lock:
         if j not in jobs:raise HTTPException(404,"Задача не найдена")
         return {k:v for k,v in jobs[j].items() if k!="render"}
+def resolve_seconds(requested,current,length):
+    if requested==-1:return current
+    if requested not in (0,15,30,45,60):raise HTTPException(400,"Некорректная длительность")
+    value=length if requested==0 else requested
+    if value>length+.001:raise HTTPException(400,"Песня короче выбранной длительности")
+    return value
+
 @app.post("/api/jobs/{j}/batch")
-def start_batch(j:str):
+def start_batch(j:str,count:int=Form(10),seconds:int=Form(-1)):
     require_storage()
+    if count not in (10,100):raise HTTPException(400,"Выбери 10 или 100 видео")
     with lock:
         if j not in jobs or j.startswith("cap-"):raise HTTPException(404)
-        if jobs[j]["status"] not in ("preview","error"):raise HTTPException(409,"Сначала нужен предпросмотр")
+        old=dict(jobs[j])
+        if old["status"] not in ("preview","error","complete"):raise HTTPException(409,"Сначала нужен предпросмотр")
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
-        jobs[j].update(status="batch",message="Начинаю или возобновляю пакет")
-    save_state(j)
-    if not exists(j,"preview.mp4") or not exists(j,"alignment-result.json") or not jobs[j].get("samples_ready"):
-        cfg=get_json(j,"config.json")
-        update(j,status="working",message="Возобновляю подготовку")
+    cfg=get_json(j,"config.json")
+    length=cfg.get("length")
+    if length is None:
+        root=restore_local(j,cfg);length=duration(root/"master.audio")
+        cfg["length"]=length;put_json(j,"config.json",cfg)
+    selected=resolve_seconds(seconds,cfg["seconds"],length)
+    if not exists(j,"alignment-result.json") or not old.get("samples_ready"):
+        if old["status"]!="error":raise HTTPException(409,"Дождись готовности превью")
+        with lock:
+            if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
+            jobs[j].update(status="working",message="Возобновляю подготовку")
+        save_state(j)
         threading.Thread(target=first,args=(j,None,None,cfg["lyrics"],cfg["artist"],cfg["title"],cfg["language"],cfg["model"],cfg["seconds"],1080),daemon=True).start()
-    else:threading.Thread(target=batch,args=(j,),daemon=True).start()
-    return {"ok":True}
+        return {"ok":True,"id":j}
+    variant=abs(selected-cfg["seconds"])>.001
+    if not variant and old["status"]=="complete" and old.get("done",0)>=count:return {"ok":True,"id":j}
+    if not variant and old.get("done",0)>count:raise HTTPException(409,"Этот пакет уже больше выбранного количества")
+    dest=secrets.token_hex(16) if variant else j
+    with lock:
+        if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
+        if variant:
+            jobs[dest]=dict(status="batch",message="Использую сохранённую синхронизацию",done=0,target=count,title=old.get("title","Без названия"),artist=cfg["artist"],created=time.time(),seconds=selected,kind="clips",engine="motion-v2",samples_ready=True,alignment_report=old.get("alignment_report",""))
+        else:jobs[j].update(status="batch",target=count,message=f"Генерация {count} роликов")
+    try:
+        if variant:
+            child=dict(cfg,source_id=cfg.get("source_id",j),seconds=selected,length=length)
+            put_json(dest,"config.json",child)
+            put_json(dest,"alignment-result.json",get_json(j,"alignment-result.json"))
+            if exists(j,"sync.json"):put_json(dest,"sync.json",get_json(j,"sync.json"))
+        save_state(dest)
+    except Exception:
+        with lock:
+            if variant:jobs.pop(dest,None)
+            else:jobs[j]=old
+        raise
+    threading.Thread(target=batch,args=(dest,),daemon=True).start()
+    return {"ok":True,"id":dest}
+
 @app.get("/api/jobs/{j}/files")
 def files_list(j:str):
     require_storage()
@@ -663,7 +706,8 @@ def files_list(j:str):
 def download(j:str,kind:str):
     require_storage()
     if j not in jobs or j.startswith("cap-"):raise HTTPException(404)
-    mapping={"preview":"preview.mp4","clips":"clips.zip","sync":"sync.json"}
+    mapping={"preview":"preview.mp4","clips":jobs[j].get("archive_name","clips.zip"),"sync":"sync.json"}
+    if kind in ("clips-10.zip","clips-100.zip"):mapping[kind]=kind
     name=mapping.get(kind)
     if re.fullmatch(r"clip_\d{3}\.mp4",kind):name="videos/"+kind
     if re.fullmatch(r"style_(?:0[1-9]|10)\.mp4",kind):name="samples/"+kind
@@ -672,6 +716,9 @@ def download(j:str,kind:str):
 video_selftest()
 
 def render_smoke():
+    assert resolve_seconds(0,30,112.35)==112.35
+    assert resolve_seconds(60,30,112.35)==60
+    assert resolve_seconds(-1,30,112.35)==30
     import motion
     motion.draw_spectrum_test()
     with tempfile.TemporaryDirectory() as d:
