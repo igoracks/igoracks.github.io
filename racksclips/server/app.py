@@ -134,6 +134,21 @@ def restore_local(j,cfg):
     if cfg.get("vocal"):fetch_obj(j,"vocal.audio",root/"vocal.audio")
     if cfg.get("background"):fetch_obj(j,"background.mp4",root/"backgrounds"/"background.mp4")
     return root
+def migrate_rejected_project(j,state):
+    if j!="2854cbce90430263714f9cf708418381" or state.get("engine")=="motion-v2":return state
+    if state.get("status") not in ("complete","working") or (state.get("status")=="working" and not state.get("replacing_rejected")):return state
+    if not exists(j,"master.audio") or not exists(j,"alignment-result.json") or not exists(j,"config.json"):raise RuntimeError("Исходник или таймкоды отсутствуют: удаление отменено")
+    state.update(status="working",message="Обновление визуального движка: удаляю отклонённые ролики",done=0,replacing_rejected=True)
+    put_json(j,"state.json",state)
+    doomed=[k for k in keys(obj(j,"videos/")) if re.fullmatch(r"clip_\d{3}\.mp4",Path(k).name)]
+    doomed.extend([obj(j,"clips.zip"),obj(j,"preview.mp4")])
+    for key in doomed:s3().delete_object(Bucket=BUCKET,Key=key)
+    if any(keys(obj(j,"videos/"))) or exists(j,"clips.zip"):raise RuntimeError("Удаление старых видео не подтверждено")
+    state.update(engine="motion-v2",replacing_rejected=False,samples_ready=False,message="Старые ролики удалены. Создаю новые превью из сохранённых таймкодов")
+    put_json(j,"state.json",state)
+    print("REJECTED OUTPUTS DELETED:",len(doomed)-2,"MP4; archive removed; master and timing retained",flush=True)
+    return state
+
 def recover_jobs():
     global STORAGE_OK,RESTORING
     if not verify_storage():
@@ -144,6 +159,7 @@ def recover_jobs():
             if not re.fullmatch(r"jobs/(?:cap-)?[0-9a-f]{32}/state\.json",key):continue
             j=key.split("/")[1]
             state=get_json(j,"state.json")
+            state=migrate_rejected_project(j,state)
             with lock:jobs[j]=state
             if state.get("status") in ("working","batch"):active.append(j)
         print("RESTORED JOBS:",len(jobs),flush=True)
@@ -185,7 +201,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"0.5-vault","storage":STORAGE_OK and not RESTORING}
+def health():return {"ok":True,"version":"0.6-motion","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"index.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -514,74 +530,23 @@ def prepare(job_id,master,vocal,text,artist,title,language,model_name,clip_secon
     r(0,ROOT/"preview.mp4")
     return r
 
-def make_renderer(ROOT,master,words,artist,title,clip_seconds,resolution,length):
-    import tempfile
-    PALETTES=[("#090a0e","#414956","#e2ff79"),("#140607","#77303b","#ff6767"),("#100c05","#806335","#ffcc77"),("#06110b","#315d41","#b7ff99"),("#060c20","#394f80","#b9d6ff"),("#120a1e","#6a4080","#eab9ff"),("#101010","#555555","#ffffff"),("#061415","#306367","#a1ffef"),("#170b04","#80421f","#ffaf65"),("#07121c","#3f657a","#c9f5ff")]
-    groups=[]
-    for w in words:
-        if not groups or groups[-1][-1]["run"]!=w["run"] or groups[-1][-1]["line"]!=w["line"] or len(groups[-1])>=4 or len(" ".join(x["word"] for x in groups[-1])+w["word"])>28:groups.append([])
-        groups[-1].append(w)
-    starts=exact_windows(words,length,clip_seconds)
-    backgrounds=sorted(p for p in (ROOT/"backgrounds").iterdir() if p.suffix.lower() in (".mp4",".mov",".mkv",".webm"))
-    def clip_plan(i):
-        s=starts[i%len(starts)]
-        return dict(start=s,end=s+clip_seconds,theme=i%10,mode=["karaoke","word","line"][i%3])
-    def ts(t):
-        n=max(0,round(t*100)); h,n=divmod(n,360000); m,n=divmod(n,6000); s,c=divmod(n,100)
-        return f"{h}:{m:02}:{s:02}.{c:02}"
-    def safe(s):return s.replace("\\","＼").replace("{","｛").replace("}","｝")
-    def ac(c):return r"{\1c&H"+c[5:7]+c[3:5]+c[1:3]+"&}"
-    def render(i,output):
-        plan=clip_plan(i); s,e=plan["start"],plan["end"]; d=e-s
-        base,mid,accent=PALETTES[plan["theme"]]
-        with tempfile.TemporaryDirectory() as tmp:
-            p=Path(tmp); ass=p/"captions.ass"
-            header="""[Script Info]
-    ScriptType: v4.00+
-    PlayResX: 1080
-    PlayResY: 1920
-    WrapStyle: 0
-    ScaledBorderAndShadow: yes
-    [V4+ Styles]
-    Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-    Style: Main,DejaVu Sans,74,&H00FFFFFF,&H00FFFFFF,&H00111111,&H66000000,-1,0,0,0,100,100,0,0,1,5,1,5,100,140,0,1
-    Style: Art,DejaVu Sans,20,&H00FFFFFF,&H00FFFFFF,&H00111111,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
-    Style: Brand,DejaVu Sans,31,&H00FFFFFF,&H00FFFFFF,&H00111111,&H00000000,0,0,0,0,100,100,1,0,1,2,0,5,100,140,0,1
-    [Events]
-    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-    """
-            events=[] if backgrounds else popart_events(d,i)
-            def add(a,b,t,style="Main"):
-                a=max(0,a-s);b=min(d,b-s)
-                if round(b*100)>round(a*100):events.append(f"Dialogue: 4,{ts(a)},{ts(b)},{style},,0,0,0,,{t}")
-            pos=r"{\pos(510,"+str([860,960,1080][i%3])+")}"
-            for g in groups:
-                g=[w for w in g if w["end"]>s and w["start"]<e]
-                if not g:continue
-                if plan["mode"]=="line":
-                    add(g[0]["start"],g[-1]["end"],pos+" ".join(safe(w["word"]) for w in g))
-                else:
-                    for k,w in enumerate(g):
-                        if plan["mode"]=="word": t=pos+ac(accent)+r"{\fs92\fscx90\fscy90\t(0,90,\fscx100\fscy100)}"+safe(w["word"])
-                        else:t=pos+" ".join((ac(accent) if j==k else ac("#cccccc"))+safe(x["word"]) for j,x in enumerate(g))
-                        add(w["start"],w["end"],t)
-            add(s,e,r"{\pos(510,680)\fs42}"+safe(artist),"Brand")
-            add(s,e,r"{\pos(510,1250)\fs40}"+safe(title),"Brand")
-            ass.write_text("\n".join(line.lstrip() for line in header.splitlines())+"\n"+"\n".join(events)+"\n",encoding="utf8")
-            W=resolution;H=round(W*16/9/2)*2
-            if backgrounds:
-                inputs=["-stream_loop","-1","-i",backgrounds[i%len(backgrounds)]]
-                vf=f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,eq=brightness=-0.15"
-            else:
-                inputs=["-f","lavfi","-i",f"color=c=0x16131F:s={W}x{H}:r=30"]
-                vf="null"
-            local=p/"clip.mp4"
-            cmd(["ffmpeg","-hide_banner","-loglevel","error","-y","-filter_threads","1",*inputs,"-ss",str(s),"-i",master,"-map","0:v:0","-map","1:a:0","-t",str(d),"-vf",vf+",ass=captions.ass,format=yuv420p","-c:v","libx264","-threads","1","-preset","ultrafast","-crf","21","-x264-params","ref=1:rc-lookahead=0","-c:a","aac","-b:a","192k","-movflags","+faststart",local],cwd=p)
-            if abs(duration(local)-clip_seconds)>.10:raise RuntimeError(f"Неверная длительность видео: {duration(local):.3f} вместо {clip_seconds} сек.")
-            partial=output.with_suffix(".partial.mp4");shutil.copyfile(local,partial);partial.replace(output)
-        return plan
+def make_renderer(ROOT,master,words,artist,title,clip_seconds,resolution,length,**kwargs):
+    from motion_renderer import make_renderer as renderer
+    return renderer(ROOT,master,words,artist,title,clip_seconds,resolution,length,exact_windows,duration,**kwargs)
 
-    return render
+def create_style_samples(j,root,cfg,result,audio):
+    import motion
+    master=root/"master.audio";length=duration(master);d=min(8.,length)
+    fixed=exact_windows(result["words"],length,d)[0]
+    r=make_renderer(root,master,result["words"],cfg["artist"],cfg["title"],d,720,length,audio=audio,fixed_start=fixed,force_motion=True)
+    for i,style in enumerate(motion.STYLES):
+        name=f"samples/style_{i+1:02}.mp4"
+        if not exists(j,name):
+            update(j,message=f"Превью стилей {i+1}/10 · {style}")
+            file=root/"style.mp4";r(i,file);upload_obj(j,name,file,"video/mp4");file.unlink(missing_ok=True)
+    update(j,samples_ready=True)
+    save_state(j)
+
 def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,resolution):
     try:
         with worker_lock:
@@ -596,7 +561,9 @@ def first(j,master,vocal,text,artist,title,language,model_name,clip_seconds,reso
             else:
                 r=prepare(j,root/"master.audio",root/"vocal.audio" if cfg.get("vocal") else None,text,artist,title,language,model_name,clip_seconds,resolution)
             if not exists(j,"preview.mp4"):upload_obj(j,"preview.mp4",root/"preview.mp4","video/mp4")
-            update(j,status="preview",message=f"Первый ролик сохранён · {clip_seconds} секунд. "+jobs[j].get("alignment_report","")+"Проверь синхронизацию.",done=0)
+            result=get_json(j,"alignment-result.json")
+            create_style_samples(j,root,cfg,result,r.audio)
+            update(j,status="preview",message="Первый ролик и 10 разных визуальных стилей сохранены. "+jobs[j].get("alignment_report","")+"Проверь превью перед пакетной генерацией.",done=0,engine="motion-v2",samples_ready=True)
             shutil.rmtree(root,ignore_errors=True)
     except Exception as e:
         update(j,status="error",message=str(e))
@@ -635,7 +602,7 @@ async def save(upload,path,limit):
 async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),background:UploadFile|None=File(None),lyrics:str=Form(...),artist:str=Form("IgoRacks"),title:str=Form(""),language:str=Form("ru"),model:str=Form("base"),seconds:int=Form(15)):
     require_storage()
     if not lyrics.strip() or len(lyrics)>30000:raise HTTPException(400,"Добавь авторский текст")
-    if len(artist)>80 or len(title)>100 or language not in ("ru","en") or model not in ("base","small") or seconds not in (15,30):raise HTTPException(400,"Некорректные настройки")
+    if len(artist)>80 or len(title)>100 or language not in ("ru","en") or model not in ("base","small") or seconds not in (0,15,30,45,60):raise HTTPException(400,"Некорректные настройки")
     with lock:
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
         j=secrets.token_hex(16)
@@ -647,6 +614,11 @@ async def create(master:UploadFile=File(...),vocal:UploadFile|None=File(None),ba
         if vocal and vocal.filename:
             v=root/"vocal.audio";await save(vocal,v,100*1024**2)
         if background and background.filename:await save(background,root/"backgrounds"/"background.mp4",250*1024**2)
+        length=duration(m)
+        if not 5<=length<=600:raise HTTPException(400,"Песня должна длиться от 5 секунд до 10 минут")
+        if seconds==0:seconds=length
+        if seconds>length+.001:raise HTTPException(400,"Песня короче выбранной длительности")
+        with lock:jobs[j].update(seconds=seconds,engine="motion-v2")
         cfg=dict(artist=artist,title=title,lyrics=lyrics,language=language,model=model,seconds=seconds,vocal=bool(v),background=bool(background and background.filename))
         upload_obj(j,"master.audio",m)
         if v:upload_obj(j,"vocal.audio",v)
@@ -676,7 +648,7 @@ def start_batch(j:str):
         if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Уже выполняется задача")
         jobs[j].update(status="batch",message="Начинаю или возобновляю пакет")
     save_state(j)
-    if not exists(j,"preview.mp4") or not exists(j,"alignment-result.json"):
+    if not exists(j,"preview.mp4") or not exists(j,"alignment-result.json") or not jobs[j].get("samples_ready"):
         cfg=get_json(j,"config.json")
         update(j,status="working",message="Возобновляю подготовку")
         threading.Thread(target=first,args=(j,None,None,cfg["lyrics"],cfg["artist"],cfg["title"],cfg["language"],cfg["model"],cfg["seconds"],1080),daemon=True).start()
@@ -694,11 +666,14 @@ def download(j:str,kind:str):
     mapping={"preview":"preview.mp4","clips":"clips.zip","sync":"sync.json"}
     name=mapping.get(kind)
     if re.fullmatch(r"clip_\d{3}\.mp4",kind):name="videos/"+kind
+    if re.fullmatch(r"style_(?:0[1-9]|10)\.mp4",kind):name="samples/"+kind
     if not name or not exists(j,name):raise HTTPException(404)
-    return RedirectResponse(signed(j,name,None if kind=="preview" else Path(name).name),status_code=302,headers={"Cache-Control":"no-store"})
+    return RedirectResponse(signed(j,name,None if kind=="preview" or kind.startswith("style_") else Path(name).name),status_code=302,headers={"Cache-Control":"no-store"})
 video_selftest()
 
 def render_smoke():
+    import motion
+    motion.draw_spectrum_test()
     with tempfile.TemporaryDirectory() as d:
         root=Path(d);(root/"backgrounds").mkdir()
         audio=root/"test.wav"
@@ -712,7 +687,13 @@ def render_smoke():
         assert any(x["codec_type"]=="audio" for x in result["streams"])
         frames=[cmd(["ffmpeg","-v","error","-ss",str(t),"-i",out,"-frames:v","1","-an","-threads","1","-f","md5","-"]) for t in (0.2,1.2,4.2)]
         assert len(set(frames))==3,"Animation frames are identical"
-        print("RENDER SMOKE PASSED: 30s, 1080x1920, audio and changing frames",flush=True)
+        short=make_renderer(root,audio,words,"RACKS","TEST",2,360,31.,fixed_start=.5)
+        hashes=set()
+        for i in range(10):
+            sample=root/f"style{i}.mp4";short(i,sample)
+            hashes.add(cmd(["ffmpeg","-v","error","-ss","0.5","-i",sample,"-frames:v","1","-an","-threads","1","-f","md5","-"]))
+        assert len(hashes)==10
+        print("RENDER SMOKE PASSED: 30s, 1080x1920, audio and 10 distinct style MP4s",flush=True)
 
 if __name__=="__main__":
     import sys
