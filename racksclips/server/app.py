@@ -418,6 +418,9 @@ def popart_events(duration,seed):
     return events
 
 def video_selftest():
+    assert Path("clips.zip").name=="clips.zip"
+    assert Path("sync.json").name=="sync.json"
+    assert Path("videos/clip_001.mp4").name=="clip_001.mp4"
     words=[{"start":1.0,"end":2.0},{"start":7.0,"end":8.0},{"start":42.0,"end":43.0}]
     for d in (15,30):
         for s in exact_windows(words,50.,d):
@@ -692,7 +695,7 @@ def download(j:str,kind:str):
     name=mapping.get(kind)
     if re.fullmatch(r"clip_\d{3}\.mp4",kind):name="videos/"+kind
     if not name or not exists(j,name):raise HTTPException(404)
-    return RedirectResponse(signed(j,name,None if kind=="preview" else name.rsplit("/",1)[1]),status_code=302,headers={"Cache-Control":"no-store"})
+    return RedirectResponse(signed(j,name,None if kind=="preview" else Path(name).name),status_code=302,headers={"Cache-Control":"no-store"})
 video_selftest()
 
 def render_smoke():
