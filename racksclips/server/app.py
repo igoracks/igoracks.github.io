@@ -204,7 +204,7 @@ def get_model(name):
     return models[name]
 @app.middleware("http")
 async def auth(req:Request,call_next):
-    if req.url.path in ("/healthz","/api/internal/qa/source","/api/internal/qa/result"):return await call_next(req)
+    if req.url.path in ("/healthz","/api/internal/qa/source","/api/internal/qa/result","/api/internal/qa/migrate"):return await call_next(req)
     if req.url.path.startswith("/api/jobs"):return JSONResponse({"detail":"Генератор клипов остановлен"},status_code=410)
     password=os.getenv("RACKS_PASSWORD","")
     if not password:return Response("Server configuration required",status_code=503)
@@ -1002,7 +1002,7 @@ CAP_CHUNK=1024*1024
 # One-off, authenticated CI quality test for a single rejected export.
 # No passwords, source bytes or recognized words are committed to GitHub.
 QA_JOB_HASH="71aaad570790c33522e9a3c868d9efc2ee3a798873daaa4583923b76c198c48e"
-def qa_authorize(request):
+def qa_authorize(request,migration=False):
     import jwt
     try:
         scheme,token=request.headers.get("authorization","").split(" ",1)
@@ -1010,6 +1010,8 @@ def qa_authorize(request):
         jwks=jwt.PyJWKClient("https://token.actions.githubusercontent.com/.well-known/jwks",timeout=8)
         claims=jwt.decode(token,jwks.get_signing_key_from_jwt(token).key,algorithms=["RS256"],audience="racksclips-private-qa-v1",issuer="https://token.actions.githubusercontent.com",options={"require":["exp","iat","sub","aud","iss"]})
         wanted={"repository_id":"1381959784","repository":"igoracks/igoracks.github.io","ref":"refs/heads/typeflow-premium","workflow_ref":"igoracks/igoracks.github.io/.github/workflows/typeflow-private-qa.yml@refs/heads/typeflow-premium","event_name":"push","runner_environment":"github-hosted"}
+        if migration:
+            wanted={"repository_id":"1499361948","repository":"igoracks/racksmusic","repository_visibility":"private","ref":"refs/heads/main","workflow_ref":"igoracks/racksmusic/.github/workflows/recover-source.yml@refs/heads/main","event_name":"push","runner_environment":"self-hosted"}
         if any(str(claims.get(k,""))!=v for k,v in wanted.items()):raise ValueError()
     except Exception:
         raise HTTPException(401,"Unauthorized QA runner")
@@ -1024,6 +1026,12 @@ def qa_source(request:Request):
     j=qa_authorize(request)
     if exists(j,"qa/recognition-v2.json"):raise HTTPException(409,"QA already complete")
     if not exists(j,"input.video"):raise HTTPException(404,"QA source unavailable")
+    return RedirectResponse(signed(j,"input.video"),status_code=302,headers={"Cache-Control":"no-store"})
+
+@app.get("/api/internal/qa/migrate")
+def qa_migrate(request:Request):
+    j=qa_authorize(request,migration=True)
+    if not exists(j,"input.video"):raise HTTPException(404,"Source unavailable")
     return RedirectResponse(signed(j,"input.video"),status_code=302,headers={"Cache-Control":"no-store"})
 
 @app.post("/api/internal/qa/result")
