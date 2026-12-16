@@ -1,0 +1,46 @@
+name: Typeflow quality gate
+on:
+  push:
+    branches: [typeflow-premium]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual server image
+        run: docker build -t typeflow-qa .
+      - name: Verify caption rendering and source audio
+        run: docker run --rm typeflow-qa python app.py --caption-test
+      - name: Test recognition with known synthetic speech
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y espeak-ng ffmpeg
+          mkdir -p "$PWD/qa-output"
+          espeak-ng -v en-us -s 145 -w "$PWD/qa-output/synthetic.wav" "This is a simple test. The music is part of the artwork. Every word must be clear."
+          ffmpeg -v error -y -i "$PWD/qa-output/synthetic.wav" -ac 1 -ar 16000 "$PWD/qa-output/speech.wav"
+          docker run --rm -v "$PWD/qa-output:/qa" typeflow-qa python -c 'import json; from pathlib import Path; p=Path("/qa"); (p/"config.json").write_text(json.dumps(dict(mode="speech",language="en",model="small",style="plain",accent="white",size=80,position="lower",dimensions=(360,640)))); import app; app.cap_child(p); words=json.loads((p/"words.json").read_text()); assert words and all(0 <= w["start"] < w["end"] for w in words); print("Recognized:", " ".join(w["word"] for w in words))'
+          python - <<'PY'
+          import json,re
+          expected="This is a simple test. The music is part of the artwork. Every word must be clear."
+          actual=" ".join(w["word"] for w in json.load(open("qa-output/words.json")))
+          def norm(s): return re.findall(r"[a-z]+",s.lower())
+          a,b=norm(expected),norm(actual)
+          row=list(range(len(b)+1))
+          for i,x in enumerate(a,1):
+              nxt=[i]
+              for j,y in enumerate(b,1): nxt.append(min(nxt[-1]+1,row[j]+1,row[j-1]+(x!=y)))
+              row=nxt
+          wer=row[-1]/len(a)
+          print(f"Synthetic speech WER: {wer:.1%}")
+          assert wer <= .35, "Recognition quality gate failed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typeflow-qa
+          path: qa-output/
+          if-no-files-found: ignore
