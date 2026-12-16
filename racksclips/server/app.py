@@ -216,7 +216,7 @@ async def auth(req:Request,call_next):
     if not valid:return Response("Login required",status_code=401,headers={"WWW-Authenticate":'Basic realm="RACKSCLIPS", charset="UTF-8"'})
     return await call_next(req)
 @app.get("/healthz")
-def health():return {"ok":True,"version":"captions-1.0","storage":STORAGE_OK and not RESTORING}
+def health():return {"ok":True,"version":"captions-1.1-chunked","storage":STORAGE_OK and not RESTORING}
 @app.get("/",response_class=HTMLResponse)
 def home():return (Path(__file__).parent/"captions.html").read_text(encoding="utf8")
 def cmd(args,cwd=None):
@@ -993,6 +993,91 @@ def cap_cleanup():
             if jobs.get(j,{}).get("status")=="working":continue
             if now-p.stat().st_mtime>6*3600:
                 jobs.pop(j,None);shutil.rmtree(p,ignore_errors=True)
+
+
+# Small, retryable requests avoid the proxy's five-minute limit on slow uploads.
+CAP_UPLOAD_LOCK=threading.Lock()
+CAP_CHUNK=1024*1024
+@app.post("/api/caption-upload")
+def cap_upload_init(payload:dict):
+    require_storage()
+    cfg={k:payload.get(k,v) for k,v in dict(language="auto",model="small",style="plain",accent="white",size=80,position="lower",mode="speech",lyrics="").items()}
+    if cfg["language"] not in ("auto","ru","en","th","uk") or cfg["model"] not in ("base","small") or cfg["style"] not in ("karaoke","word","plain") or cfg["size"] not in (52,64,80,96) or cfg["position"] not in ("lower","center","upper") or cfg["mode"] not in ("speech","rap") or not isinstance(cfg["lyrics"],str) or len(cfg["lyrics"])>30000:
+        raise HTTPException(400,"Некорректные настройки")
+    cfg["accent"]="white"
+    total=payload.get("bytes")
+    if type(total) is not int or not 0<total<=250*1024**2:raise HTTPException(413,"Размер видео недопустим")
+    title=str(payload.get("filename","Видео"))[:255]
+    fingerprint=hashlib.sha256(json.dumps([title,total,payload.get("modified"),cfg],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+    with CAP_UPLOAD_LOCK:
+        with lock:
+            if any(x["status"] in ("working","batch") for x in jobs.values()):raise HTTPException(409,"Сервер уже обрабатывает видео")
+            for j,x in list(jobs.items()):
+                if x.get("status")!="uploading":continue
+                if x.get("fingerprint")==fingerprint and (BASE/j/"input.video").exists():
+                    return {"id":j,"offset":(BASE/j/"input.video").stat().st_size}
+                if time.time()-x.get("created",0)>21600:
+                    jobs.pop(j);shutil.rmtree(BASE/j,ignore_errors=True)
+            if sum(x.get("status")=="uploading" for x in jobs.values())>=3:raise HTTPException(409,"Слишком много незавершённых загрузок")
+            j="cap-"+secrets.token_hex(16)
+            root=BASE/j;root.mkdir();(root/"input.video").touch()
+            (root/"config.json").write_text(json.dumps(cfg,ensure_ascii=False),encoding="utf8")
+            jobs[j]=dict(status="uploading",message="Загрузка частями",done=0,kind="captions",title=title,created=time.time(),total=total,fingerprint=fingerprint)
+    return {"id":j,"offset":0}
+
+@app.post("/api/caption-upload/{j}/chunk")
+async def cap_upload_chunk(j:str,request:Request,offset:int):
+    if not re.fullmatch(r"cap-[0-9a-f]{32}",j):raise HTTPException(404)
+    require_storage()
+    data=bytearray()
+    async for part in request.stream():
+        if len(data)+len(part)>CAP_CHUNK:raise HTTPException(413,"Часть слишком большая")
+        data.extend(part)
+    if not data or offset<0:raise HTTPException(400,"Пустая часть")
+    with CAP_UPLOAD_LOCK:
+        with lock:
+            state=jobs.get(j)
+            if not state or state.get("status")!="uploading":raise HTTPException(409,"Загрузка недоступна")
+            total=state["total"]
+        path=BASE/j/"input.video"
+        current=path.stat().st_size
+        if offset<current and offset+len(data)<=current:
+            with path.open("rb") as f:
+                f.seek(offset)
+                if f.read(len(data))!=data:raise HTTPException(409,"Содержимое повторной части отличается")
+            return {"offset":current}
+        if offset!=current or current+len(data)>total:raise HTTPException(409,"Неверная позиция загрузки")
+        with path.open("ab") as f:f.write(data)
+        return {"offset":current+len(data)}
+
+def cap_upload_store(j,root,cfg):
+    try:
+        upload_obj(j,"input.video",root/"input.video")
+        put_json(j,"config.json",cfg)
+        save_state(j)
+    except Exception as e:
+        print("CAPTION UPLOAD STORAGE FAILED:",type(e).__name__,flush=True)
+        with lock:jobs[j].update(status="uploading",message="Хранилище не подтвердило файл. Выбери тот же файл для повторного сохранения.")
+        return
+    cap_process(j,root,cfg)
+
+@app.post("/api/caption-upload/{j}/finish")
+def cap_upload_finish(j:str):
+    require_storage()
+    if not re.fullmatch(r"cap-[0-9a-f]{32}",j):raise HTTPException(404)
+    with CAP_UPLOAD_LOCK:
+        with lock:
+            state=jobs.get(j)
+            if not state:raise HTTPException(404)
+            if state["status"] in ("working","caption_ready"):return {"id":j}
+            if state["status"]!="uploading":raise HTTPException(409,"Загрузка недоступна")
+            if any(k!=j and x["status"] in ("working","batch") for k,x in jobs.items()):raise HTTPException(409,"Сервер занят")
+            root=BASE/j
+            if (root/"input.video").stat().st_size!=state["total"]:raise HTTPException(409,"Загрузка ещё не завершена")
+            cfg=json.loads((root/"config.json").read_text(encoding="utf8"))
+            state.update(status="working",message="Видео получено. Сохраняю в постоянное хранилище")
+        threading.Thread(target=cap_upload_store,args=(j,root,cfg),daemon=True).start()
+    return {"id":j}
 
 @app.post("/api/captions")
 async def cap_create(video:UploadFile=File(...),language:str=Form("auto"),model:str=Form("small"),style:str=Form("plain"),accent:str=Form("white"),size:int=Form(80),position:str=Form("lower"),mode:str=Form("speech"),lyrics:str=Form("")):
