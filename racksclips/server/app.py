@@ -204,7 +204,7 @@ def get_model(name):
     return models[name]
 @app.middleware("http")
 async def auth(req:Request,call_next):
-    if req.url.path=="/healthz":return await call_next(req)
+    if req.url.path in ("/healthz","/api/internal/qa/source","/api/internal/qa/result"):return await call_next(req)
     if req.url.path.startswith("/api/jobs"):return JSONResponse({"detail":"Генератор клипов остановлен"},status_code=410)
     password=os.getenv("RACKS_PASSWORD","")
     if not password:return Response("Server configuration required",status_code=503)
@@ -998,6 +998,56 @@ def cap_cleanup():
 # Small, retryable requests avoid the proxy's five-minute limit on slow uploads.
 CAP_UPLOAD_LOCK=threading.Lock()
 CAP_CHUNK=1024*1024
+
+# One-off, authenticated CI quality test for a single rejected export.
+# No passwords, source bytes or recognized words are committed to GitHub.
+QA_JOB_HASH="71aaad570790c33522e9a3c868d9efc2ee3a798873daaa4583923b76c198c48e"
+def qa_authorize(request):
+    import jwt
+    try:
+        scheme,token=request.headers.get("authorization","").split(" ",1)
+        if scheme.lower()!="bearer":raise ValueError()
+        jwks=jwt.PyJWKClient("https://token.actions.githubusercontent.com/.well-known/jwks",timeout=8)
+        claims=jwt.decode(token,jwks.get_signing_key_from_jwt(token).key,algorithms=["RS256"],audience="racksclips-private-qa-v1",issuer="https://token.actions.githubusercontent.com",options={"require":["exp","iat","sub","aud","iss"]})
+        wanted={"repository_id":"1381959784","repository":"igoracks/igoracks.github.io","ref":"refs/heads/typeflow-premium","workflow_ref":"igoracks/igoracks.github.io/.github/workflows/typeflow-private-qa.yml@refs/heads/typeflow-premium","event_name":"push","runner_environment":"github-hosted"}
+        if any(str(claims.get(k,""))!=v for k,v in wanted.items()):raise ValueError()
+    except Exception:
+        raise HTTPException(401,"Unauthorized QA runner")
+    require_storage()
+    with lock:
+        j=next((k for k,v in jobs.items() if hashlib.sha256(k.encode()).hexdigest()==QA_JOB_HASH and v.get("status")=="caption_ready"),None)
+    if not j:raise HTTPException(404,"QA source unavailable")
+    return j
+
+@app.get("/api/internal/qa/source")
+def qa_source(request:Request):
+    j=qa_authorize(request)
+    if exists(j,"qa/recognition-v2.json"):raise HTTPException(409,"QA already complete")
+    if not exists(j,"input.video"):raise HTTPException(404,"QA source unavailable")
+    return RedirectResponse(signed(j,"input.video"),status_code=302,headers={"Cache-Control":"no-store"})
+
+@app.post("/api/internal/qa/result")
+async def qa_result(request:Request):
+    j=qa_authorize(request)
+    raw=bytearray()
+    async for part in request.stream():
+        if len(raw)+len(part)>2*1024*1024:raise HTTPException(413)
+        raw.extend(part)
+    try:
+        payload=json.loads(raw)
+        if payload.get("engine")!="large-v3-int8-dual" or not isinstance(payload.get("passes"),dict) or set(payload["passes"])!={"original","vocals"}:raise ValueError()
+        for result in payload["passes"].values():
+            words=result["words"]
+            if not isinstance(words,list) or not 0<len(words)<=10000:raise ValueError()
+            for w in words:
+                if not isinstance(w["word"],str) or len(w["word"])>150 or not 0<=float(w["start"])<float(w["end"])<=300 or not 0<=float(w["probability"])<=1:raise ValueError()
+    except Exception:raise HTTPException(400,"Invalid QA result")
+    with CAP_UPLOAD_LOCK:
+        if exists(j,"qa/recognition-v2.json"):return {"ok":True,"existing":True}
+        put_json(j,"qa/recognition-v2.json",payload)
+    print("PRIVATE QA RESULT SAVED: dual recognition, original export untouched",flush=True)
+    return {"ok":True}
+
 @app.post("/api/caption-upload")
 def cap_upload_init(payload:dict):
     require_storage()
