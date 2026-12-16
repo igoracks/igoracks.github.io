@@ -1,0 +1,32 @@
+name: Private real-audio recognition regression
+on:
+  push:
+    branches: [typeflow-premium]
+    paths: ['.github/workflows/typeflow-private-qa.yml']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: typeflow-private-qa
+  cancel-in-progress: false
+jobs:
+  recognition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install recognition dependencies
+        run: |
+          python -m pip install --quiet torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --quiet demucs==4.0.1 faster-whisper==1.1.1 requests
+      - name: Compare original audio and isolated vocal, store privately
+        env:
+          OMP_NUM_THREADS: '4'
+          MKL_NUM_THREADS: '4'
+          OPENBLAS_NUM_THREADS: '1'
+        run: python racksclips/server/private_qa.py
