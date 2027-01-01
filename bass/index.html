@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Частота ноты и гармоники баса 808 — IgoRacks</title>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:auto;width:min(940px,92%);background:#0b0b0b;color:#f4f2ec;font:16px Arial,sans-serif}
+header,.row,section{display:flex;align-items:center;justify-content:space-between}
+header,small,summary{font: bold 13px monospace;letter-spacing:1px}
+header{padding:22px 0;border-bottom:1px solid #444;color:#bbb}
+a{color:white;text-decoration:none;font:24px Anton,Impact,sans-serif}
+h1{font:clamp(34px,7vw,76px)/1.2 Oswald,Arial,sans-serif;text-transform:uppercase;margin:30px 0}
+strong{color:#ff5142}
+button,select{font:bold 16px Arial;color:white;background:#232323;border:1px solid #555;border-radius:4px;cursor:pointer;padding:10px}
+select{margin-left:6px}
+#pitch{font:bold 26px monospace}
+#keys{position:relative;height:134px;display:flex;margin:15px 0 28px;gap:2px}
+#keys button{flex:1;min-width:0;padding:0 0 10px;display:flex;align-items:end;justify-content:center;background:#edeae4;color:black;border:0;box-shadow:inset 0 -5px #0003}
+#keys .sharp{position:absolute;width:9%;height:59%;transform:translateX(-50%);background:#232323;color:white;border:2px solid #080808;font-size:14px}
+#keys [aria-pressed=true]{background:#e33325;color:white}
+button:hover{filter:brightness(1.15)}
+button:focus-visible{outline:3px solid #fc0;z-index:3}
+section{gap:6px;align-items:stretch}
+article{flex:1;background:linear-gradient(125deg,#252525,#171717);padding:clamp(7px,2vw,22px);border-top:3px solid #ed392b}
+article:first-child{background:#bb2318}
+b{display:block;font:clamp(21px,5vw,54px) Oswald,Arial,sans-serif;font-variant-numeric:tabular-nums}
+p{color:#bbb;font-size:14px;line-height:1.5;margin:20px 0}
+summary{cursor:pointer;padding:18px 0;border-block:1px solid #444}
+ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));column-gap:26px}
+li{display:flex;justify-content:space-between;border-bottom:1px solid #333;padding:14px 0;font:15px monospace}
+span{color:#aaa}
+@media(max-width:520px){small{font-size:11px;letter-spacing:0}#keys{height:112px}#keys .sharp{font-size:12px}#pitch{font-size:20px}ol{grid-template-columns:1fr 1fr;column-gap:12px}li{font-size:12px}}
+</style>
+<header><a href="/">← IgoRacks</a>808 / A4 = 440 Hz</header>
+<main>
+<h1>Гармоники <strong>баса</strong></h1>
+<div class="row"><output id="pitch"></output><label>Октава <select id="octave">
+<option>−1</option><option selected>0</option><option>1</option><option>2</option><option>3</option><option>4</option>
+</select></label></div>
+<div id="keys" role="group" aria-label="Нота"></div>
+<section aria-label="Первые три гармоники" aria-live="polite"></section>
+<p>H1 — основной тон. H2 звучит на октаву выше, H3 — ещё примерно на квинту выше. Частоты рассчитаны по ноте. Громкость каждой гармоники зависит от звука твоего баса.</p>
+<details open><summary>Остальные гармоники до 20 кГц</summary><ol></ol></details>
+</main>
+<script>
+const keys=document.querySelector('#keys'), octave=document.querySelector('#octave')
+const notes='C C♯ D D♯ E F F♯ G G♯ A A♯ B'.split(' ')
+const names='До До♯ Ре Ре♯ Ми Фа Фа♯ Соль Соль♯ Ля Ля♯ Си'.split(' ')
+let note=11,white=0
+notes.forEach((name,i)=>{
+  const key=document.createElement('button')
+  key.textContent=name
+  key.title=names[i]
+  if(name.includes('♯')){
+    key.className='sharp'
+    key.style.left=white*100/7+'%'
+  }else white++
+  key.onclick=()=>{note=i;render()}
+  keys.append(key)
+})
+function render(){
+  const n=octave.selectedIndex-1
+  const f=440*2**((12*(n+1)+note-69)/12)
+  document.querySelector('#pitch').textContent=notes[note]+n+' · '+names[note]
+  Array.from(keys.children).forEach((k,i)=>k.setAttribute('aria-pressed',i===note))
+  let top='',rest=''
+  for(let h=1;h*f<=20000;h++){
+    const hz=(h*f).toFixed(2)
+    if(h<=3) top+='<article><small>H'+h+' / ×'+h+'</small><b>'+hz+'</b><small>Гц</small></article>'
+    else rest+='<li><span>H'+h+'</span>'+hz+' Гц</li>'
+  }
+  document.querySelector('section').innerHTML=top
+  document.querySelector('ol').innerHTML=rest
+}
+octave.onchange=render
+render()
+</script>
+</html>
