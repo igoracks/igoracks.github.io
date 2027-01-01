@@ -66,3 +66,7 @@ body{font-size:16px}.line b{font-size:28px}.line a,.section-top a{font-size:14px
 .releases{grid-template-columns:1fr 1fr}.portfolio,#contact{margin-top:40px;padding-top:30px}
 h2{font-size:9vw;margin-bottom:22px}.links{margin-bottom:30px}footer{font-size:12px;gap:5px}
 }
+.demo-faq details{border-top:1px solid var(--edge)}
+.demo-faq summary{cursor:pointer;font-weight:bold;padding:18px 0}
+.demo-faq summary::marker{color:var(--acid)}
+.demo-faq p{max-width:70ch;color:#d2cfc7;margin:0 0 24px}
